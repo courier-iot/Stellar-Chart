@@ -1,0 +1,29 @@
+// The beginning for computers, which can also get new versions.
+use "chart.peri"
+use "updates.peri"
+dock canvas, phone, web, tools, clock
+
+mission {
+  canvas.window(1280.0, 760.0)
+  chart = launch Chart
+  updates = launch Updates
+  link canvas.frame -> chart.frame
+  link canvas.touched -> chart.touched
+  link canvas.moved -> chart.moved
+  link canvas.released -> chart.released
+  link canvas.typed -> chart.typed
+  link canvas.pressed -> chart.pressed
+  link canvas.lifted -> chart.lifted
+  link canvas.scrolled -> chart.wheel
+  link canvas.sized -> chart.resized
+  link phone.back -> chart.back
+  link phone.exported -> chart.exported
+  link web.answered -> updates.answered
+  link web.failed -> updates.failed
+  link tools.done -> updates.done
+  link clock.rang -> updates.rang
+  link updates.news -> chart.news
+  link chart.update_wanted -> updates.wanted
+  send chart.begin()
+  send updates.begin()
+}

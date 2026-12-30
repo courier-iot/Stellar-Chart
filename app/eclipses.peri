@@ -1,0 +1,264 @@
+// Which world throws its shadow where, and when it happens next.
+use "maths.peri"
+use "worlds.peri"
+
+// One that darkens another: at which time it is darkest, in days, by whom, and how close to the middle.
+shape Eclipse {
+  found: truth
+  time: real
+  // The one that gets dark, and the one in front of the light.
+  on_: whole
+  by: whole
+  // Where the middle of the shadow falls, seen from the middle of the world, in km. For a moon in the shadow of its planet: toward the light.
+  spot: Vec
+  words: text
+}
+
+fn no_eclipse() -> Eclipse {
+  return Eclipse {
+    found = false,
+    time = 0.0,
+    on_ = 0,
+    by = 0,
+    spot = vec(1.0, 0.0, 0.0),
+    words = "",
+  }
+}
+
+// How much of its light a place still gets, 0 to 1. to_ leads from there to the middle of what stands in the way, "light" to the star, 1 long,
+// "star" is how large the star looks from there, as its radius at a distance of 1.
+fn light_left(to_: Vec, light: Vec, radius: real, star: real) -> real {
+  along = dot_of(to_, light)
+  if along <= 0.0 {
+    return 1.0
+  }
+  aside = size_of(minus(to_, times(light, along))) / along
+  size = radius / along
+  if aside >= size + star {
+    return 1.0
+  }
+  most = 1.0
+  if size < star {
+    set most = size / star * (size / star)
+  }
+  if aside <= abs(size - star) {
+    return 1.0 - most
+  }
+  t = (size + star - aside) / (2.0 * min(size, star))
+  return 1.0 - most * t * t * (3.0 - 2.0 * t)
+}
+
+// Everything whose shadow reaches this world: five numbers for each, all measured in this world's radius. Three for where it is, then how
+// large it is, and 1 if its air bends red light into the shadow, as ours does. With "light" in front: how large the star looks.
+fn shades_of(worlds: list of World, places: list of Vec, which: whole) -> list of real {
+  out = [] of real
+  one = worlds[which]
+  if one.kind == "star" {
+    return out
+  }
+  far = size_of(places[which])
+  light = times(places[which], -1.0 / far)
+  star = worlds[0].radius / far
+  add star to out
+  for i in 1 to length(worlds) - 1 {
+    if i != which and (worlds[i].home == which or i == one.home or worlds[i].home == one.home and one.home > 0) and length(out) < 21 {
+      to_ = minus(places[i], places[which])
+      along = dot_of(to_, light)
+      if along > 0.0 {
+        aside = size_of(minus(to_, times(light, along)))
+        if aside < worlds[i].radius + one.radius + along * star * 1.05 {
+          add to_.x / one.radius to out
+          add to_.y / one.radius to out
+          add to_.z / one.radius to out
+          if i == 3 and worlds[i].name == "Earth" {
+            add worlds[i].radius * 1.012 / one.radius to out
+            add 1.0 to out
+          } else {
+            add worlds[i].radius / one.radius to out
+            add 0.0 to out
+          }
+        }
+      }
+    }
+  }
+  return out
+}
+
+// How much light the middle of a world gets.
+fn lit(worlds: list of World, places: list of Vec, which: whole) -> real {
+  s = shades_of(worlds, places, which)
+  left = 1.0
+  if length(s) < 6 {
+    return left
+  }
+  light = unit_of(times(places[which], -1.0))
+  for k in 0 to (length(s) - 1) / 5 - 1 {
+    i = k * 5 + 1
+    set left = left * light_left(vec(s[i], s[i + 1], s[i + 2]), light, s[i + 3], s[0])
+  }
+  return left
+}
+
+// How far the moon has to go, in degrees along its way, until it stands in front of the light, or behind its planet.
+fn ahead_of(one: World, moon: Vec, planet: Vec, behind: truth) -> real {
+  p = plane_of(one.north)
+  to_ = minus(moon, planet)
+  light = times(planet, -1.0)
+  if behind {
+    set light = planet
+  }
+  gap = angle(dot_of(light, p[0]), dot_of(light, p[1])) - angle(dot_of(to_, p[0]), dot_of(to_, p[1]))
+  if one.period < 0.0 {
+    set gap = 0.0 - gap
+  }
+  return gap - 360.0 * to_real(floor(gap / 360.0))
+}
+
+// How far the middle of the moon is from the line through the star and the planet.
+fn off_line(moon: Vec, planet: Vec) -> real {
+  light = unit_of(planet)
+  to_ = minus(moon, planet)
+  return size_of(minus(to_, times(light, dot_of(to_, light))))
+}
+
+// The next time after "from" that this moon darkens its planet, or gets dark itself. It looks no farther than to "until".
+fn next_of(worlds: list of World, ways: list of Path, i: whole, dark: truth, from: real, until: real) -> Eclipse {
+  out = no_eclipse()
+  one = worlds[i]
+  home = one.home
+  planet = worlds[home]
+  round_ = abs(one.period)
+  speed = 360.0 / round_ - 360.0 / max(1.0, abs(planet.period))
+  t = from - round_ * 0.02
+  for turn in 1 to 9000 {
+    set t = t + ahead_of(one, where_at(worlds, ways, i, t), where_at(worlds, ways, home, t), dark) / speed
+    for again in 1 to 2 {
+      gap = ahead_of(one, where_at(worlds, ways, i, t), where_at(worlds, ways, home, t), dark)
+      if gap > 180.0 {
+        set gap = gap - 360.0
+      }
+      set t = t + gap / speed
+    }
+    if t > until {
+      return out
+    }
+    miss = off_line(where_at(worlds, ways, i, t), where_at(worlds, ways, home, t))
+    if miss < planet.radius * 1.5 {
+      // Close. Now exactly.
+      low = t - round_ * 0.02
+      high = t + round_ * 0.02
+      for k in 1 to 34 {
+        a = low + (high - low) * 0.382
+        b = low + (high - low) * 0.618
+        if off_line(where_at(worlds, ways, i, a), where_at(worlds, ways, home, a)) < off_line(where_at(worlds, ways, i, b), where_at(worlds, ways, home, b)) {
+          set high = b
+        } else {
+          set low = a
+        }
+      }
+      best = (low + high) / 2.0
+      place = where_at(worlds, ways, home, best)
+      moon = where_at(worlds, ways, i, best)
+      far = size_of(place)
+      light = times(place, -1.0 / far)
+      to_ = minus(moon, place)
+      along = abs(dot_of(to_, light))
+      set miss = off_line(moon, place)
+      star = worlds[0].radius / far
+      if best > from and not dark and miss < planet.radius * 0.99 {
+        // From the moon along the light, to the ground.
+        off = minus(to_, times(light, dot_of(to_, light)))
+        spot = plus(off, times(light, sqrt(planet.radius * planet.radius - miss * miss)))
+        size = one.radius / (along - dot_of(spot, light))
+        kind = "Total eclipse"
+        if size < star {
+          set kind = "Ring eclipse"
+        }
+        return Eclipse {
+          found = true,
+          time = best,
+          on_ = home,
+          by = i,
+          spot = spot,
+          words = "{kind}: the shadow of {named(one)} on {named(planet)}",
+        }
+      }
+      if best > from and dark {
+        deep = planet.radius - along * (worlds[0].radius - planet.radius) / far
+        if miss < deep {
+          kind = "All of {named(one)} in the shadow of {named(planet)}"
+          if miss + one.radius > deep {
+            set kind = "A part of {named(one)} in the shadow of {named(planet)}"
+          }
+          return Eclipse {
+            found = true,
+            time = best,
+            on_ = i,
+            by = home,
+            spot = times(light, one.radius),
+            words = kind,
+          }
+        }
+      }
+    }
+    set t = t + round_ * 0.45
+  }
+  return out
+}
+
+fn named(one: World) -> text {
+  if one.name == "Moon" or one.name == "Earth" {
+    return "the {one.name}"
+  }
+  return one.name
+}
+
+// Can this world ever have one? Only those with a moon, and moons.
+fn darkens(worlds: list of World, which: whole) -> truth {
+  if which < 0 or which >= length(worlds) {
+    return false
+  }
+  if worlds[which].home > 0 {
+    return true
+  }
+  for one in worlds {
+    if one.home == which and which > 0 {
+      return true
+    }
+  }
+  return false
+}
+
+// The next one on this world.
+fn next_eclipse(worlds: list of World, ways: list of Path, which: whole, from: real) -> Eclipse {
+  if worlds[which].home > 0 {
+    return next_of(worlds, ways, which, true, from, from + 14700.0)
+  }
+  best = no_eclipse()
+  until = from + 14700.0
+  for i in 1 to length(worlds) - 1 {
+    if worlds[i].home == which {
+      e = next_of(worlds, ways, i, false, from, until)
+      if e.found {
+        set best = e
+        set until = e.time
+      }
+    }
+  }
+  return best
+}
+
+// Where on the world the middle falls: degrees north, and east.
+fn ground_place(one: World, spot: Vec, days: real) -> list of real {
+  p = plane_of(one.north)
+  k = 1.0 / (1.0 - one.flat)
+  x = dot_of(spot, p[0])
+  y = dot_of(spot, p[1])
+  up = angle(sqrt(x * x + y * y), dot_of(spot, one.north) * k * k)
+  if up > 180.0 {
+    set up = up - 360.0
+  }
+  east = angle(x, y) - one.turned - one.turns * days
+  set east = east - 360.0 * to_real(floor((east + 180.0) / 360.0))
+  return [up, east]
+}

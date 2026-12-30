@@ -1,5 +1,6 @@
 // Paints a world as it really looks from where we are: for each dot, a ray goes out and either hits the ground, the rings or nothing.
 // Everything here is measured in the world's own radius, with its north up (z).
+use "ground.peri"
 
 shape Globe {
   // Where we are. z is stretched, so that a flat world is round here.
@@ -15,8 +16,6 @@ shape Globe {
   mz: real
   // Turned by this much, in degrees.
   turn: real
-  // It shines by itself.
-  shines: truth
   red: real
   green: real
   blue: real
@@ -34,6 +33,22 @@ shape Globe {
   ring_red: real
   ring_green: real
   ring_blue: real
+  // What throws its shadow here, as shades_of gives it, but with our directions.
+  shades: list of real
+}
+
+// Where the rays go: the first one, and how it changes from dot to dot and from row to row.
+shape Rays {
+  ax: real
+  ay: real
+  az: real
+  bx: real
+  by: real
+  bz: real
+  cx: real
+  cy: real
+  cz: real
+  wide: whole
 }
 
 // What the ground looks like, row after row, from 180 degrees west to 180 east.
@@ -127,8 +142,22 @@ fn byte_of(n: real) -> whole {
   return to_whole(n)
 }
 
-// The ray of the first dot is ax, ay, az. bx.. leads one dot to the right, cx.. one down. All are 1 long in the direction we look.
-fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, ay: real, az: real, bx: real, by: real, bz: real, cx: real, cy: real, cz: real, wide: whole, high: whole) -> list of whole {
+// How far north a height is, for 2,050 heights: much quicker than working it out for each dot.
+fn ups_of() -> list of real {
+  ups = [] of real
+  for i in 0 to 2049 {
+    z = min(1.0, to_real(i) / 1024.0 - 1.0)
+    n = angle(sqrt(max(0.0, 1.0 - z * z)), z)
+    if n > 180.0 {
+      set n = n - 360.0
+    }
+    add n to ups
+  }
+  return ups
+}
+
+// The rows from "from" to "until". All rays are 1 long in the direction we look.
+fn paint(g: Globe, ground: Ground, rings: Rings, soil_: Soil, fine: list of real, ups: list of real, noise: list of real, rays: Rays, from: whole, until: whole) -> list of whole {
   out = [] of whole
   inside = g.ox * g.ox + g.oy * g.oy + g.oz * g.oz - 1.0
   light_long = g.lx * g.lx + g.ly * g.ly + g.mz * g.mz
@@ -141,22 +170,22 @@ fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, a
   // The map begins at 180 degrees west.
   turn = 0.5 - g.turn / 360.0
   set turn = turn - to_real(floor(turn))
-  ups = [] of real
-  if ground.wide > 0 {
-    for i in 0 to 2049 {
-      z = min(1.0, to_real(i) / 1024.0 - 1.0)
-      n = angle(sqrt(max(0.0, 1.0 - z * z)), z)
-      if n > 180.0 {
-        set n = n - 360.0
-      }
-      add n to ups
-    }
-  }
-  for y in 0 to high - 1 {
-    dx = ax + cx * to_real(y)
-    dy = ay + cy * to_real(y)
-    dz = (az + cz * to_real(y)) * g.k
-    for x in 1 to wide {
+  bx = rays.bx
+  by = rays.by
+  bz = rays.bz * g.k
+  // Which way is east on the ground, so that hills turn with it.
+  spin_x = cos(g.turn)
+  spin_y = sin(g.turn)
+  slx = g.lx * spin_x + g.ly * spin_y
+  sly = g.ly * spin_x - g.lx * spin_y
+  // The first hills are a little larger than what the map shows.
+  first = max(3.0, across * 0.11)
+  many_shades = (length(g.shades) - 1) / 5
+  for y in from to until {
+    dx = rays.ax + rays.cx * to_real(y)
+    dy = rays.ay + rays.cy * to_real(y)
+    dz = (rays.az + rays.cz * to_real(y)) * g.k
+    for x in 1 to rays.wide {
       a = dx * dx + dy * dy + dz * dz
       b = g.ox * dx + g.oy * dy + g.oz * dz
       h = b * b - a * inside
@@ -230,6 +259,74 @@ fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, a
         gr = g.red
         gg = g.green
         gb = g.blue
+        sun = (ux * g.lx + uy * g.ly + uz * g.lz) * long
+        // How wide this dot is on the ground, and what we make up there.
+        spread = g.dot * hit * sqrt(a) / max(0.2, facing)
+        rise = 0.0
+        tone = 0.0
+        bend_u = 0.0
+        bend_v = 0.0
+        size = first
+        if size * spread < 0.5 {
+          // Along the ground toward the light, turned with the world.
+          mx = (ux * spin_x + uy * spin_y) * long
+          my = (uy * spin_x - ux * spin_y) * long
+          mz = uz * long
+          tx = slx - mx * sun
+          ty = sly - my * sun
+          tz = g.lz - mz * sun
+          hx = nx * spin_x + ny * spin_y
+          hy = ny * spin_x - nx * spin_y
+          hz = nz
+          if soil_.gas {
+            // Long along the winds.
+            set hz = nz * 3.4
+          }
+          level = 0
+          weight = 1.0
+          // Some places are rougher than others.
+          rough = 1.0
+          if soil_.hills > 0.0 {
+            n = hill(noise, hx * 4.3 + soil_.seed, hy * 4.3, hz * 4.3, 0.0, 0.0, 0.0) / 65536.0
+            set rough = 0.25 + 2.4 * n * n
+          }
+          if soil_.cracks > 0.0 {
+            // Few of them, and long.
+            for c in 0 to 2 {
+              f = first * (0.12 + 0.31 * to_real(c * c))
+              thin = max(0.028, f * spread * 1.1)
+              if thin < 0.2 {
+                n = hill(noise, hx * f + bend_u, hy * f - soil_.seed, hz * f + soil_.seed, 0.0, 0.0, 0.0) / 65536.0 - 0.5
+                if abs(n) < thin {
+                  set tone = tone - (1.0 - abs(n) / thin) * soil_.cracks * min(1.0, 0.045 / thin)
+                }
+              }
+            }
+          }
+          while weight > 0.0 and level < 14 {
+            set weight = min(1.0, 1.4 - size * spread * 2.8)
+            if weight > 0.0 {
+              shift = soil_.seed + to_real(level) * 7.3
+              n = hill(noise, hx * size + shift, hy * size + shift * 0.7, hz * size - shift, tx, ty, tz)
+              high = floor((n + 8.0) / 16.0)
+              slope = n - to_real(high) * 16.0
+              value = to_real(high) / 4096.0 - 0.5
+              set rise = rise + slope * soil_.hills * rough * weight
+              set tone = tone + value * soil_.spots * weight
+              if level mod 2 == 0 {
+                set bend_u = bend_u + value * first / size * weight
+              } else {
+                set bend_v = bend_v + value * first / size * weight
+              }
+              if soil_.craters > 0.0 and level mod 2 == 0 {
+                set rise = rise + crater(noise, hx * size * 0.8 - shift, hy * size * 0.8 + shift, hz * size * 0.8 + shift * 0.4, tx, ty, tz) * soil_.craters * weight
+              }
+              set size = size * 1.93
+              set level = level + 1
+            }
+          }
+        }
+        sea = 0.0
         if ground.wide > 0 {
           // The direction around, as a share of a full circle: much quicker than angle, and good to a hundredth of a degree.
           wx = abs(nx)
@@ -260,9 +357,15 @@ fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, a
           s0 = s - to_real(i0)
           north = ups[i0] * (1.0 - s0) + ups[i0 + 1] * s0
           u = q * across - 0.5
-          v = max(0.0, min(down - 1.001, (90.0 - north) / 180.0 * down - 0.5))
+          if bend_u != 0.0 {
+            // Close to the poles the map is wider than the ground.
+            set u = u + bend_u * soil_.bend * 2.0 / max(0.15, sqrt(max(0.0, 1.0 - nz * nz)))
+          }
+          v = max(0.0, min(down - 1.001, (90.0 - north) / 180.0 * down - 0.5 + bend_v * soil_.bend * 4.0))
           if u < 0.0 {
             set u = u + across
+          } else if u >= across {
+            set u = u - across
           }
           i = to_whole(u)
           j = to_whole(v)
@@ -291,38 +394,101 @@ fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, a
             set gg = gg * k
             set gb = gb * k
           }
+          if soil_.seas {
+            // The seas are the blue ones on the map.
+            set sea = max(0.0, min(1.0, (gb - gr - 6.0) / 26.0))
+            // Clouds have no hills either.
+            cloudy = max(0.0, min(1.0, (min(gr, gb) - 130.0) / 60.0))
+            set rise = rise * (1.0 - sea) * (1.0 - cloudy * 0.85)
+            set tone = tone * (1.0 - sea * 0.85)
+          }
+        }
+        if tone != 0.0 {
+          tint = max(0.25, 1.0 + tone)
+          set gr = gr * tint
+          set gg = gg * tint
+          set gb = gb * tint
         }
         bright = 1.0
-        sun = (ux * g.lx + uy * g.ly + uz * g.lz) * long
-        if g.shines {
-          // The edge of a star is darker.
-          set bright = 0.42 + 0.58 * sqrt(max(0.0, facing))
-        } else {
-          // Air carries a little light around the edge of the night.
-          day = sun
-          if soft > 0.0 {
-            set day = (sun + soft * 2.0) / (1.0 + soft * 2.0)
-          }
-          if day > 0.0 and rings.many > 0 and g.lz * nz < 0.0 {
-            // The shadow of the rings.
-            s = 0.0 - nz / g.mz
-            rx = nx + g.lx * s
-            ry = ny + g.ly * s
-            place = (sqrt(rx * rx + ry * ry) - rings.from) * rings.steps
-            if place >= 1.0 and place < to_real(rings.many - 3) {
-              set day = day * (1.0 - (sum_at(rings.cover, place + 1.5) - sum_at(rings.cover, place - 1.0)) / 2.5 * 0.86)
+        // Air carries a little light around the edge of the night.
+        day = sun
+        if soft > 0.0 {
+          set day = (sun + soft * 2.0) / (1.0 + soft * 2.0)
+        }
+        if rise != 0.0 and day > 0.0 {
+          // A slope toward the light is brighter, one away from it darker.
+          set day = max(0.0, day - rise * min(1.0, day * 5.0))
+        }
+        // How much light is left in the shadows of other worlds, and how much red light their air bends into it.
+        open_red = 0.0
+        if many_shades > 0 and day > 0.0 {
+          for k in 0 to many_shades - 1 {
+            i = k * 5 + 1
+            wx = g.shades[i] - nx
+            wy = g.shades[i + 1] - ny
+            wz = g.shades[i + 2] - nz / g.k
+            along = wx * g.lx + wy * g.ly + wz * g.lz
+            if along > 0.0 {
+              star = g.shades[0]
+              size_ = g.shades[i + 3] / along
+              limit = (size_ + star) * along
+              aside = wx * wx + wy * wy + wz * wz - along * along
+              if aside < limit * limit {
+                set aside = sqrt(max(0.0, aside)) / along
+                left = 1.0
+                if size_ < star {
+                  set left = size_ / star * (size_ / star)
+                }
+                if aside > abs(size_ - star) {
+                  t = (size_ + star - aside) / (2.0 * min(size_, star))
+                  set left = left * t * t * (3.0 - 2.0 * t)
+                }
+                if g.shades[i + 4] > 0.0 {
+                  // Brighter toward the edge.
+                  set open_red = open_red + left * day * (0.26 + 0.3 * min(1.0, aside / size_))
+                }
+                set day = day * (1.0 - left)
+              }
             }
           }
-          set bright = max(0.0, day) * (0.62 + 0.38 * sqrt(max(0.0, facing))) + g.night
         }
-        set gr = gr * bright
-        set gg = gg * bright
-        set gb = gb * bright
+        if day > 0.0 and rings.many > 0 and g.lz * nz < 0.0 {
+          // The shadow of the rings.
+          s = 0.0 - nz / g.mz
+          rx = nx + g.lx * s
+          ry = ny + g.ly * s
+          place = (sqrt(rx * rx + ry * ry) - rings.from) * rings.steps
+          if place >= 1.0 and place < to_real(rings.many - 3) {
+            set day = day * (1.0 - (sum_at(rings.cover, place + 1.5) - sum_at(rings.cover, place - 1.0)) / 2.5 * 0.86)
+          }
+        }
+        set bright = max(0.0, day) * (0.62 + 0.38 * sqrt(max(0.0, facing))) + g.night
+        set gr = gr * (bright + open_red)
+        set gg = gg * (bright + open_red * 0.3)
+        set gb = gb * (bright + open_red * 0.14)
+        if sea > 0.0 and sun > 0.0 {
+          // Light that the sea throws back to us, where it's halfway between.
+          view = 1.0 / sqrt(dx * dx + dy * dy + dz * dz / (g.k * g.k))
+          wx = g.lx - dx * view
+          wy = g.ly - dy * view
+          wz = g.lz - dz * view / g.k
+          shine = (ux * wx + uy * wy + uz * wz) * long / sqrt(wx * wx + wy * wy + wz * wz + 0.000001)
+          if shine > 0.975 {
+            set shine = (shine - 0.975) / 0.025
+            set shine = shine * shine * shine * sea * day / max(0.05, sun) * 80.0
+            set gr = gr + shine
+            set gg = gg + shine * 0.93
+            set gb = gb + shine * 0.78
+          }
+        }
         if g.haze > 0.0 {
           // The more air we look through, the more of its color.
           thick = 1.0 - facing
           m = min(0.85, g.haze * (0.1 + 0.9 * thick * thick * thick))
           air = max(0.0, min(1.0, sun * 1.6 + 0.3))
+          if many_shades > 0 and sun > 0.0 {
+            set air = air * min(1.0, 0.06 + day / max(0.02, sun))
+          }
           set gr = gr * (1.0 - m) + g.hr * m * air
           set gg = gg * (1.0 - m) + g.hg * m * air
           set gb = gb * (1.0 - m) + g.hb * m * air
@@ -374,7 +540,7 @@ fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, a
       }
       set dx = dx + bx
       set dy = dy + by
-      set dz = dz + bz * g.k
+      set dz = dz + bz
     }
   }
   return out

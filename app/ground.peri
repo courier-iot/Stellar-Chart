@@ -1,0 +1,143 @@
+// The ground closer than our maps go: hills, craters, cracks and coasts. All of it is made up, and always the same at the same place.
+use "suns.peri"
+
+// What kind of ground a world has.
+shape Soil {
+  // How steep its hills are, how many craters it has, and how dark its cracks are. 0 for none.
+  hills: real
+  craters: real
+  cracks: real
+  // How much light and dark spots differ, and how far the edges on the map get bent.
+  spots: real
+  bend: real
+  // Seas are flat, and shine where the light falls back to us.
+  seas: truth
+  // Worlds of gas: everything runs along the winds.
+  gas: truth
+  // So that no two worlds are the same.
+  seed: real
+}
+
+fn soil(hills: real, craters: real, cracks: real, spots: real, bend: real, seed: real) -> Soil {
+  return Soil {
+    hills = hills,
+    craters = craters,
+    cracks = cracks,
+    spots = spots,
+    bend = bend,
+    seas = false,
+    gas = false,
+    seed = seed,
+  }
+}
+
+fn soil_of(name: text, map: text, which: whole) -> Soil {
+  seed = to_real(which) * 3.7
+  out = soil(0.3, 0.9, 0.0, 0.3, 1.2, seed)
+  if map == "jupiter" or map == "saturn" or map == "uranus" or map == "neptune" {
+    set out = soil(0.0, 0.0, 0.0, 0.1, 2.2, seed)
+    set out.gas = true
+  } else if map == "titan" {
+    set out = soil(0.0, 0.0, 0.0, 0.1, 1.2, seed)
+  } else if map == "earth" {
+    set out = soil(0.34, 0.0, 0.0, 0.34, 1.7, seed)
+    set out.seas = true
+  } else if map == "venus" {
+    set out = soil(0.3, 0.1, 0.25, 0.4, 1.6, seed)
+  } else if map == "mars" {
+    set out = soil(0.26, 0.4, 0.0, 0.26, 1.6, seed)
+  } else if map == "io" {
+    set out = soil(0.2, 0.0, 0.0, 0.5, 1.8, seed)
+  } else if map == "europa" {
+    set out = soil(0.14, 0.05, 0.42, 0.2, 1.0, seed)
+  } else if map == "enceladus" or map == "triton" or map == "pluto" {
+    set out = soil(0.24, 0.35, 0.3, 0.22, 1.2, seed)
+  }
+  return out
+}
+
+// Hills at a place: how they rise along the direction lx, ly, lz, plus 16 times how high they are, in steps of 1 / 4096. Two numbers in
+// one, because this runs for each dot.
+fn hill(t: list of real, x: real, y: real, z: real, lx: real, ly: real, lz: real) -> real {
+  px = x + 65536.0
+  py = y + 65536.0
+  pz = z + 65536.0
+  ix = to_whole(px)
+  iy = to_whole(py)
+  iz = to_whole(pz)
+  fx = px - to_real(ix)
+  fy = py - to_real(iy)
+  fz = pz - to_real(iz)
+  gx = 6.0 * fx * (1.0 - fx)
+  gy = 6.0 * fy * (1.0 - fy)
+  gz = 6.0 * fz * (1.0 - fz)
+  set fx = fx * fx * (3.0 - 2.0 * fx)
+  set fy = fy * fy * (3.0 - 2.0 * fy)
+  set fz = fz * fz * (3.0 - 2.0 * fz)
+  x0 = ix mod 32
+  x1 = (ix + 1) mod 32
+  y0 = iy mod 32 * 32
+  y1 = (iy + 1) mod 32 * 32
+  z0 = iz mod 32 * 1024
+  z1 = (iz + 1) mod 32 * 1024
+  a = t[z0 + y0 + x0]
+  a_ = t[z0 + y0 + x1] - a
+  b = t[z0 + y1 + x0]
+  b_ = t[z0 + y1 + x1] - b
+  c = t[z1 + y0 + x0]
+  c_ = t[z1 + y0 + x1] - c
+  d = t[z1 + y1 + x0]
+  d_ = t[z1 + y1 + x1] - d
+  ab = a + a_ * fx
+  bb = b + b_ * fx - ab
+  cb = c + c_ * fx
+  db = d + d_ * fx - cb
+  low = ab + bb * fy
+  high = cb + db * fy
+  value = low + (high - low) * fz
+  sx = ((a_ + (b_ - a_) * fy) * (1.0 - fz) + (c_ + (d_ - c_) * fy) * fz) * gx
+  sy = (bb * (1.0 - fz) + db * fz) * gy
+  sz = (high - low) * gz
+  return to_real(to_whole(value * 4096.0)) * 16.0 + sx * lx + sy * ly + sz * lz
+}
+
+// Craters at a place: how the ground rises along lx, ly, lz.
+fn crater(t: list of real, x: real, y: real, z: real, lx: real, ly: real, lz: real) -> real {
+  px = x + 65535.5
+  py = y + 65535.5
+  pz = z + 65535.5
+  ix = to_whole(px)
+  iy = to_whole(py)
+  iz = to_whole(pz)
+  fx = px - to_real(ix)
+  fy = py - to_real(iy)
+  fz = pz - to_real(iz)
+  rise = 0.0
+  for c in 0 to 7 {
+    cx = c mod 2
+    cy = c / 2 mod 2
+    cz = c / 4
+    at = (ix + cx) mod 32 + (iy + cy) mod 32 * 32 + (iz + cz) mod 32 * 1024
+    size = t[(at + 21001) mod 32768]
+    // Most are small.
+    set size = 0.08 + 0.4 * size * size * size
+    dx = fx - to_real(cx) - (t[at] - 0.5) * 0.6
+    dy = fy - to_real(cy) - (t[(at + 9973) mod 32768] - 0.5) * 0.6
+    dz = fz - to_real(cz) - (t[(at + 15013) mod 32768] - 0.5) * 0.6
+    q = dx * dx + dy * dy + dz * dz
+    if q < size * size * 2.2 {
+      r = sqrt(q) / size
+      way = (dx * lx + dy * ly + dz * lz) / size
+      if r < 0.93 {
+        // The bowl.
+        set rise = rise + way
+      } else if r < 1.07 {
+        set rise = rise + way * (1.0 - (r - 0.93) * 9.3)
+      } else {
+        // The rim falls off outside.
+        set rise = rise - way * 0.3 * (1.483 - r) / 0.413
+      }
+    }
+  }
+  return rise
+}

@@ -1,0 +1,349 @@
+// Paints a star up close: a boiling surface with spots, and the glow around it. Nobody has a map of these, so all of it is made up, after what
+// is known about each kind of star. Everything here is measured in the star's own radius.
+use "maths.peri"
+
+shape Sunny {
+  // In words, for the panel.
+  kind: text
+  red: real
+  green: real
+  blue: real
+  // How many bubbles fit on a radius, how dark the gaps between them are, and how fast they boil.
+  cells: real
+  depth: real
+  boil: real
+  // How much of it has dark spots, how large they are, and whether they keep to a belt on both sides of the equator.
+  spots: real
+  spot_cells: real
+  belt: truth
+  // How much of the middle is so bright that it looks white.
+  white: real
+  // How far its glow reaches, and how strong it is.
+  reach: real
+  glow: real
+  // How high the red tongues at the edge get, and how strong flares are.
+  tongues: real
+  flares: real
+}
+
+// A block of even noise, 0 to 1.
+fn clouds() -> list of real {
+  out = [] of real
+  n = 777
+  for i in 1 to 32768 {
+    set n = (n * 1103515245 + 12345) mod 2147483648
+    add to_real(n / 32768 mod 4096) / 4095.0 to out
+  }
+  return out
+}
+
+// The noise at a place, smooth in all directions.
+fn cloud(t: list of real, x: real, y: real, z: real) -> real {
+  // Far enough from 0 that nothing gets negative.
+  px = x + 4096.0
+  py = y + 4096.0
+  pz = z + 4096.0
+  ix = to_whole(px)
+  iy = to_whole(py)
+  iz = to_whole(pz)
+  fx = px - to_real(ix)
+  fy = py - to_real(iy)
+  fz = pz - to_real(iz)
+  set fx = fx * fx * (3.0 - 2.0 * fx)
+  set fy = fy * fy * (3.0 - 2.0 * fy)
+  set fz = fz * fz * (3.0 - 2.0 * fz)
+  x0 = ix mod 32
+  x1 = (ix + 1) mod 32
+  y0 = iy mod 32 * 32
+  y1 = (iy + 1) mod 32 * 32
+  z0 = iz mod 32 * 1024
+  z1 = (iz + 1) mod 32 * 1024
+  a = t[z0 + y0 + x0] * (1.0 - fx) + t[z0 + y0 + x1] * fx
+  b = t[z0 + y1 + x0] * (1.0 - fx) + t[z0 + y1 + x1] * fx
+  c = t[z1 + y0 + x0] * (1.0 - fx) + t[z1 + y0 + x1] * fx
+  d = t[z1 + y1 + x0] * (1.0 - fx) + t[z1 + y1 + x1] * fx
+  return (a * (1.0 - fy) + b * fy) * (1.0 - fz) + (c * (1.0 - fy) + d * fy) * fz
+}
+
+// Where each bubble is just now, around the middle of its place: three numbers for each, going back and forth with time.
+fn drift(t: list of real, time: real) -> list of real {
+  out = [] of real
+  for i in 0 to 32767 {
+    for k in 0 to 2 {
+      a = t[(i + k * 9973) mod 32768] * 2.0 + time * (0.8 + 0.2 * to_real(k))
+      add (abs(a - to_real(to_whole(a * 0.5)) * 2.0 - 1.0) - 0.5) * 0.8 to out
+    }
+  }
+  return out
+}
+
+// Bubbles, side by side: 0 on the line between two of them, up to 1 in the middle of one.
+fn bubbles(t: list of real, x: real, y: real, z: real) -> real {
+  // A block of eight neighbors, chosen so that we are in the middle.
+  px = x + 4095.5
+  py = y + 4095.5
+  pz = z + 4095.5
+  ix = to_whole(px)
+  iy = to_whole(py)
+  iz = to_whole(pz)
+  fx = px - to_real(ix)
+  fy = py - to_real(iy)
+  fz = pz - to_real(iz)
+  x0 = ix mod 32
+  x1 = (ix + 1) mod 32
+  best = 9.0
+  next = 9.0
+  for c in 0 to 3 {
+    cy = c mod 2
+    cz = c / 2
+    row = (iy + cy) mod 32 * 32 + (iz + cz) mod 32 * 1024
+    wy = to_real(cy) - fy
+    wz = to_real(cz) - fz
+    at = (row + x0) * 3
+    dx = t[at] - fx
+    dy = t[at + 1] + wy
+    dz = t[at + 2] + wz
+    q = dx * dx + dy * dy + dz * dz
+    if q < best {
+      set next = best
+      set best = q
+    } else if q < next {
+      set next = q
+    }
+    to_ = (row + x1) * 3
+    ex = t[to_] + 1.0 - fx
+    ey = t[to_ + 1] + wy
+    ez = t[to_ + 2] + wz
+    q2 = ex * ex + ey * ey + ez * ez
+    if q2 < best {
+      set next = best
+      set best = q2
+    } else if q2 < next {
+      set next = q2
+    }
+  }
+  return min(1.0, (next - best) * 1.7)
+}
+
+// What kind of star this is: how large it is in Suns, how warm, and its color.
+fn sunny_of(size: real, warm: real, red: real, green: real, blue: real) -> Sunny {
+  s = Sunny {
+    kind = "grains of hot gas that rise and sink, with dark spots",
+    red = red,
+    green = green,
+    blue = blue,
+    cells = 21.0,
+    depth = 0.36,
+    boil = 0.22,
+    spots = 0.3,
+    spot_cells = 4.2,
+    belt = true,
+    white = 0.22,
+    reach = 1.7,
+    glow = 0.62,
+    tongues = 0.1,
+    flares = 0.35,
+  }
+  if size > 12.0 and warm < 5600.0 {
+    set s.kind = "a red giant with a few huge bubbles"
+    set s.cells = 2.6
+    set s.white = 0.0
+    set s.depth = 0.62
+    set s.boil = 0.05
+    set s.spots = 0.0
+    set s.reach = 1.55
+    set s.glow = 0.75
+    set s.tongues = 0.0
+    set s.flares = 0.0
+  } else if warm < 4000.0 {
+    set s.kind = "a red dwarf with large spots and sudden flares"
+    set s.cells = 8.0
+    set s.white = 0.0
+    set s.depth = 0.34
+    set s.boil = 0.16
+    set s.spots = 0.45
+    set s.spot_cells = 2.6
+    set s.belt = false
+    set s.reach = 1.5
+    set s.glow = 0.5
+    set s.tongues = 0.16
+    set s.flares = 1.0
+  } else if warm > 7300.0 {
+    set s.kind = "a hot star, smooth and blinding"
+    set s.cells = 5.0
+    set s.depth = 0.1
+    set s.boil = 0.1
+    set s.spots = 0.0
+    set s.white = 0.55
+    set s.reach = 1.9
+    set s.glow = 0.85
+    set s.tongues = 0.0
+    set s.flares = 0.0
+  }
+  return s
+}
+
+fn level_of(n: real) -> whole {
+  if n >= 255.0 {
+    return 255
+  } else if n <= 0.0 {
+    return 0
+  }
+  return to_whole(n)
+}
+
+// o is where we are. The rays are as in paint: a is the first one, b leads one dot to the right, c one down. dot is how wide a dot is at a
+// distance of 1, and time is in seconds. places is what drift gives. Only the rows from "from" to "until".
+fn paint_star(s: Sunny, noise: list of real, places: list of real, o: Vec, a: Vec, b: Vec, c: Vec, dot: real, time: real, wide: whole, from: whole, until: whole) -> list of whole {
+  out = [] of whole
+  far2 = dot_of(o, o)
+  far = sqrt(far2)
+  // Bubbles smaller than a dot would only flicker, so they fade.
+  seen = dot * max(0.02, far - 1.0)
+  first = max(0.0, min(1.0, 1.7 - s.cells * seen * 2.0))
+  second = max(0.0, min(1.0, 1.7 - s.cells * seen * 5.0))
+  third = max(0.0, min(1.0, 1.7 - s.cells * seen * 14.0))
+  flow = time * s.boil
+  // Where the flare is now, and how strong. A new one every eleven seconds, each fading in five.
+  turn = to_whole(time / 11.0)
+  part_ = time - to_real(turn) * 11.0
+  fire = 0.0
+  if s.flares > 0.0 and part_ < 5.0 {
+    set fire = s.flares * min(1.0, part_ * 3.0) * (1.0 - part_ / 5.0)
+  }
+  spin = to_real(turn * 137 mod 360)
+  rise = to_real(turn * 71 mod 60) - 30.0
+  flare = vec(cos(rise) * cos(spin), cos(rise) * sin(spin), sin(rise))
+  for y in from to until {
+    dx = a.x + c.x * to_real(y)
+    dy = a.y + c.y * to_real(y)
+    dz = a.z + c.z * to_real(y)
+    for x in 1 to wide {
+      long = dx * dx + dy * dy + dz * dz
+      way = o.x * dx + o.y * dy + o.z * dz
+      h = way * way - long * (far2 - 1.0)
+      red = 0.0
+      green = 0.0
+      blue = 0.0
+      cover = 0.0
+      if way < 0.0 {
+        near = sqrt(max(0.0, far2 - way * way / long))
+        edge = 0.0
+        if h > 0.0 {
+          root = sqrt(h)
+          hit = (0.0 - way - root) / long
+          nx = o.x + dx * hit
+          ny = o.y + dy * hit
+          nz = o.z + dz * hit
+          facing = root / sqrt(long)
+          q = 1.0
+          if first > 0.0 {
+            f = s.cells
+            // Bent a little, so that nothing lines up.
+            bend = (cloud(noise, nx * f * 0.7 + 9.0, ny * f * 0.7, nz * f * 0.7 + flow * 0.3) - 0.5) * 1.5
+            g1 = bubbles(places, nx * f + bend, ny * f - bend, nz * f + bend * 0.7)
+            gap = 1.0 - (1.0 - g1) * (1.0 - g1) * first
+            if second > 0.0 {
+              g2 = bubbles(places, nx * f * 2.7 - bend, ny * f * 2.7 + bend, nz * f * 2.7 + 3.0)
+              set gap = gap * (1.0 - (1.0 - g2) * (1.0 - g2) * second * 0.45)
+            }
+            if third > 0.0 {
+              g3 = bubbles(places, nx * f * 8.0 + bend * 2.0, ny * f * 8.0, nz * f * 8.0 - bend)
+              set gap = gap * (1.0 - (1.0 - g3) * (1.0 - g3) * third * 0.4)
+            }
+            n1 = cloud(noise, nx * 3.1 + 20.0, ny * 3.1 + flow * 0.1, nz * 3.1)
+            set gap = gap * (0.8 + 0.4 * n1)
+            set q = 1.0 - s.depth * (1.0 - gap)
+          }
+          if s.spots > 0.0 {
+            f = s.spot_cells
+            n4 = cloud(noise, nx * f + 11.3, ny * f + 5.7, nz * f + 2.9 + flow * 0.02)
+            limit = 1.0 - s.spots * 0.62
+            if s.belt {
+              // None at the poles and few at the equator.
+              set limit = limit + abs(abs(nz) - 0.3) * 0.9
+            }
+            if n4 > limit {
+              set q = q * (1.0 - min(0.82, (n4 - limit) * 13.0))
+            } else if n4 > limit - 0.05 {
+              // The ground around spots is a little brighter.
+              set q = q * 1.06
+            }
+          }
+          light = 0.4 + 0.6 * sqrt(facing)
+          set red = s.red * (0.6 + 0.4 * q) * (0.25 + 0.75 * light)
+          set green = s.green * q * light
+          set blue = s.blue * q * q * (light - 0.08)
+          if s.white > 0.0 {
+            m = s.white * facing
+            set red = red + (255.0 - red) * m
+            set green = green + (255.0 - green) * m
+            set blue = blue + (255.0 - blue) * m
+          }
+          if fire > 0.0 {
+            close = nx * flare.x + ny * flare.y + nz * flare.z
+            if close > 0.985 {
+              m = (close - 0.985) / 0.015
+              set m = m * m * 330.0 * fire
+              set red = red + m
+              set green = green + m
+              set blue = blue + m
+            }
+          }
+          set edge = max(0.0, min(1.0, (1.0 - near) / (dot * hit * sqrt(long)) + 0.5))
+          set cover = edge
+        }
+        if edge < 1.0 and near < s.reach {
+          // Around it: rays that reach far out, and tongues of gas close by.
+          t = (0.0 - way) / long
+          px = (o.x + dx * t) / near
+          py = (o.y + dy * t) / near
+          pz = (o.z + dz * t) / near
+          up = max(0.0, near - 1.0)
+          n = cloud(noise, px * 3.4 + flow * 0.12, py * 3.4, pz * 3.4 + 7.0)
+          n5 = cloud(noise, px * 9.0, py * 9.0 + flow * 0.2, pz * 9.0)
+          fall = max(0.0, 1.0 - up / (s.reach - 1.0))
+          m = s.glow * fall * fall * fall * (0.35 + n * n * 1.7) * (0.75 + n5 * 0.5)
+          set m = min(0.95, m + 0.25 * s.glow * max(0.0, 1.0 - up * 22.0))
+          gr = s.red * 0.8 + 51.0
+          gg = s.green * 0.8 + 40.0
+          gb = s.blue * 0.8 + 32.0
+          if s.tongues > 0.0 and up < s.tongues {
+            // Loops of gas, only here and there.
+            place = cloud(noise, px * 5.0 + 3.0, py * 5.0 + flow * 0.05, pz * 5.0)
+            if place > 0.55 {
+              n6 = cloud(noise, px * near * 13.0, py * near * 13.0 + flow * 0.3, pz * near * 13.0)
+              n7 = cloud(noise, px * near * 34.0, py * near * 34.0, pz * near * 34.0 - flow * 0.5)
+              high_ = up / s.tongues
+              k = max(0.0, min(0.78, (min(1.0, (place - 0.55) * 7.0) - high_ - abs(n6 - 0.5) * 2.6) * 2.2 * (0.45 + n7)))
+              // Red, from hydrogen.
+              set gr = gr * (1.0 - k) + 246.0 * k
+              set gg = gg * (1.0 - k) + (40.0 + 95.0 * n7) * k
+              set gb = gb * (1.0 - k) + (34.0 + 60.0 * n7) * k
+              set m = max(m, k)
+            }
+          }
+          share = (1.0 - edge) * m
+          set red = red * edge + gr * share
+          set green = green * edge + gg * share
+          set blue = blue * edge + gb * share
+          set cover = edge + share
+        } else {
+          set red = red * edge
+          set green = green * edge
+          set blue = blue * edge
+        }
+      }
+      if cover < 0.004 {
+        add 0 to out
+      } else {
+        full = 1.0 / cover
+        add level_of(cover * 255.0) * 16777216 + level_of(blue * full) * 65536 + level_of(green * full) * 256 + level_of(red * full) to out
+      }
+      set dx = dx + b.x
+      set dy = dy + b.y
+      set dz = dz + b.z
+    }
+  }
+  return out
+}

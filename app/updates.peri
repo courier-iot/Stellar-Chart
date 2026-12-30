@@ -1,0 +1,217 @@
+// New versions, on a computer: looks for one on GitHub every 12 hours, and whenever someone asks. It only downloads and installs it when
+// someone wants that. On Linux the system asks for the password then, not we.
+dock web, tools, clock, files, vault
+
+place_ = "courier-iot/Stellar-Chart"
+hours = 12
+
+body Updates {
+  version = ""
+  newest = ""
+  package = ""
+  // The SHA-256 that GitHub has for it.
+  seal = ""
+  file = ""
+  windows = false
+  done_ = false
+  say = "Check for updates"
+  busy = false
+  emits news(say: text, ready: truth)
+
+  on begin() {
+    set version = trim(files.packed("version.txt") else "0.0.0")
+    set windows = has(files.full("a"), "\\")
+    // What an update left behind.
+    for one in ["StellarChart-old.exe", "StellarChart-new.exe", "stellar-chart.deb"] {
+      if files.exists(one) {
+        files.remove(one) else { }
+      }
+    }
+    send self.tell()
+    clock.ring("updates", 20.0)
+  }
+
+  on rang(what: text) {
+    if what == "updates" {
+      // The time of the last look counts, also over restarts.
+      last = to_whole(trim(files.read("checked.txt") else "0")) else 0
+      if clock.now() - last >= hours * 3600000 and not busy and not done_ {
+        send self.look()
+      }
+      clock.ring("updates", 600.0)
+    } else if what == "updates calm" and not busy and newest == "" {
+      set say = "Check for updates"
+      send self.tell()
+    }
+  }
+
+  // Someone clicked it.
+  on wanted() {
+    if busy or done_ {
+      return
+    } else if newest == "" {
+      send self.look()
+    } else {
+      set busy = true
+      set say = "Downloading {newest}"
+      set file = "stellar-chart.deb"
+      if windows {
+        set file = "StellarChart-new.exe"
+      }
+      web.save("package", package, file)
+      send self.tell()
+    }
+  }
+
+  on look() {
+    set busy = true
+    set say = "Checking"
+    web.get("updates", "https://api.github.com/repos/{place_}/releases/latest")
+    send self.tell()
+  }
+
+  on answered(name: text, answer: text) {
+    if name == "updates" {
+      set busy = false
+      files.save("checked.txt", "{clock.now()}") else { }
+      send self.read(answer)
+    } else if name == "package" {
+      // Is it what GitHub has?
+      if seal == "" or lower(vault.hash_file(file) else "") != seal {
+        files.remove(file) else { }
+        set busy = false
+        set say = "Damaged on the way. Again"
+        send self.tell()
+      } else if windows {
+        send self.swap()
+      } else {
+        set say = "Installing {newest}"
+        send self.tell()
+        tools.run("install", "pkexec", ["apt-get", "install", "-y", files.full(file)], "")
+      }
+    }
+  }
+
+  // Windows lets a program that runs be renamed, but not replaced.
+  on swap() {
+    set busy = false
+    set say = "It is StellarChart-new.exe"
+    if files.exists("StellarChart.exe") {
+      moved = true
+      files.move("StellarChart.exe", "StellarChart-old.exe") else {
+        set moved = false
+      }
+      if moved {
+        files.move(file, "StellarChart.exe") else {
+          set moved = false
+          files.move("StellarChart-old.exe", "StellarChart.exe") else { }
+        }
+      }
+      if moved {
+        set say = "Installed: start me again"
+      }
+    }
+    set done_ = true
+    send self.tell()
+  }
+
+  on read(answer: text) {
+    data = read_json(answer) else {
+      send self.calm("GitHub's answer makes no sense")
+      return
+    }
+    tag = json_text(data, "tag_name") else ""
+    set newest = ""
+    ending = ".deb"
+    if windows {
+      set ending = ".exe"
+    }
+    if newer(tag, "v{version}") {
+      for one in (json_list(data, "assets") else [] of Json) {
+        name = json_text(one, "name") else ""
+        address = json_text(one, "browser_download_url") else ""
+        sum = lower(json_text(one, "digest") else "")
+        // Only from our own page, and only with a sum to compare.
+        if ends(name, ending) and starts(address, "https://github.com/{place_}/releases/download/") and starts(sum, "sha256:") {
+          set newest = tag
+          set package = address
+          set seal = part(sum, 7, length(sum))
+        }
+      }
+    }
+    if newest == "" {
+      send self.calm("v{version} is the newest")
+    } else {
+      set say = "Get {newest}"
+      send self.tell()
+    }
+  }
+
+  on failed(name: text, problem: text) {
+    if name == "updates" {
+      set busy = false
+      if has(problem, "404") {
+        send self.calm("No release yet")
+      } else {
+        send self.calm("No way to GitHub")
+      }
+    } else if name == "package" {
+      set busy = false
+      set say = "Try again: {newest}"
+      send self.tell()
+    }
+  }
+
+  on done(name: text, result: whole, output: text) {
+    if name == "install" {
+      if result == 0 {
+        set busy = false
+        set done_ = true
+        set say = "Installed: start me again"
+      } else if result == 126 {
+        // Someone closed the question for the password.
+        set busy = false
+        set say = "Get {newest}"
+      } else {
+        // Without pkexec, or if apt refused: the installer of the desktop.
+        set say = "Opening the installer"
+        tools.run("installer", "xdg-open", [files.full(file)], "")
+      }
+      send self.tell()
+    } else if name == "installer" {
+      set busy = false
+      set say = "Get {newest}"
+      send self.tell()
+    }
+  }
+
+  on calm(words: text) {
+    set say = words
+    clock.ring("updates calm", 6.0)
+    send self.tell()
+  }
+
+  on tell() {
+    emit news(say, newest != "" and not busy and not done_)
+  }
+}
+
+// Whether v1.10.0 comes after v1.9.3.
+fn newer(one: text, other: text) -> truth {
+  if not starts(one, "v") {
+    return false
+  }
+  a = split(part(one, 1, length(one)), ".")
+  b = split(part(other, 1, length(other)), ".")
+  if length(a) != 3 or length(b) != 3 {
+    return false
+  }
+  for i in 0 to 2 {
+    x = to_whole(a[i]) else -1
+    y = to_whole(b[i]) else -1
+    if x != y {
+      return x > y
+    }
+  }
+  return false
+}

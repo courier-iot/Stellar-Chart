@@ -17,7 +17,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # Always this Perigree, so that a newer one can't change anything here by surprise.
-      PERIGREE: v0.62.7
+      PERIGREE: v0.67.1
     steps:
       - uses: actions/checkout@v5
       - name: Get Perigree
@@ -33,11 +33,12 @@ jobs:
       - name: Check everything
         run: |
           bin/perigree check app/main.peri
+          bin/perigree check app/desktop.peri
       - name: Build for computers
         run: |
           mkdir -p out
           bash linux/pack.sh bin/perigree out
-          bin/perigree build --for windows app/main.peri --with pack --name "Stellar Chart" -o out/StellarChart.exe
+          bin/perigree build --for windows app/desktop.peri --with pack --name "Stellar Chart" -o out/StellarChart.exe
       - name: Try to install it
         run: |
           sudo apt-get install -y --no-install-recommends ./out/*.deb
