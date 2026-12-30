@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Stellar Chart
+Comment=Real stars and worlds to fly through
+Exec=/opt/stellar-chart/stellar-chart
+Icon=stellar-chart
+Terminal=false
+Categories=Education;Science;Astronomy;
+Keywords=Perigree;stars;planets;Saturn;space;

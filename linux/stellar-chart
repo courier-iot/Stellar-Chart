@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts Stellar Chart in a folder of its own, where it keeps what you chose.
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+to="${XDG_DATA_HOME:-$HOME/.local/share}/stellar-chart"
+mkdir -p "$to" && cd "$to" || exit 1
+exec "$here/chart" "$@"

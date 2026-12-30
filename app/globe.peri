@@ -1,0 +1,381 @@
+// Paints a world as it really looks from where we are: for each dot, a ray goes out and either hits the ground, the rings or nothing.
+// Everything here is measured in the world's own radius, with its north up (z).
+
+shape Globe {
+  // Where we are. z is stretched, so that a flat world is round here.
+  ox: real
+  oy: real
+  oz: real
+  // How much z is stretched.
+  k: real
+  // Where the light comes from: as it is, and stretched.
+  lx: real
+  ly: real
+  lz: real
+  mz: real
+  // Turned by this much, in degrees.
+  turn: real
+  // It shines by itself.
+  shines: truth
+  red: real
+  green: real
+  blue: real
+  haze: real
+  hr: real
+  hg: real
+  hb: real
+  // How much one sees where no light falls.
+  night: real
+  // How wide a dot is at a distance of 1.
+  dot: real
+  // Fine stripes, for worlds of gas that we are close to.
+  stripes: real
+  // The color of its rings.
+  ring_red: real
+  ring_green: real
+  ring_blue: real
+}
+
+// What the ground looks like, row after row, from 180 degrees west to 180 east.
+shape Ground {
+  wide: whole
+  high: whole
+  red: list of real
+  green: list of real
+  blue: list of real
+}
+
+// How much the rings cover, and that times how bright they are, evenly from "from" to "from + many / steps". Both are sums of all
+// before, so that the middle of any stretch is known at once.
+shape Rings {
+  from: real
+  steps: real
+  many: whole
+  cover: list of real
+  light: list of real
+}
+
+// Out of the rows of a text: how much is covered and how bright it is, both in thousandths.
+fn rings_of(words: text, from: real, until: real) -> Rings {
+  r = Rings { from = from, steps = 0.0, many = 0, cover = [0.0], light = [0.0] }
+  cover = 0.0
+  light = 0.0
+  for row in split(words, "\n") {
+    p = split(row, " ")
+    if length(p) == 2 {
+      c = (to_real(p[0]) else 0.0) / 1000.0
+      set cover = cover + c
+      set light = light + c * (to_real(p[1]) else 0.0) / 1000.0
+      add cover to r.cover
+      add light to r.light
+      set r.many = r.many + 1
+    }
+  }
+  set r.steps = to_real(r.many) / (until - from)
+  return r
+}
+
+fn no_ground() -> Ground {
+  return Ground { wide = 0, high = 0, red = [] of real, green = [] of real, blue = [] of real }
+}
+
+fn no_rings() -> Rings {
+  return Rings { from = 0.0, steps = 0.0, many = 0, cover = [] of real, light = [] of real }
+}
+
+fn ground_of(colors: list of whole, wide: whole) -> Ground {
+  g = Ground {
+    wide = wide,
+    high = length(colors) / max(1, wide),
+    red = [] of real,
+    green = [] of real,
+    blue = [] of real,
+  }
+  for c in colors {
+    add to_real(c mod 256) to g.red
+    add to_real(c / 256 mod 256) to g.green
+    add to_real(c / 65536 mod 256) to g.blue
+  }
+  return g
+}
+
+// Rows of even noise, 0 to 1, to give stripes and rings more of their fine lines.
+fn stripes_of(many: whole) -> list of real {
+  out = [] of real
+  n = 12345
+  last = 0.5
+  for i in 1 to many {
+    set n = (n * 1103515245 + 12345) mod 2147483648
+    set last = last * 0.45 + to_real(n / 65536 mod 1000) / 1000.0 * 0.55
+    add last to out
+  }
+  return out
+}
+
+fn sum_at(sums: list of real, place: real) -> real {
+  i = to_whole(place)
+  share = place - to_real(i)
+  return sums[i] * (1.0 - share) + sums[i + 1] * share
+}
+
+fn byte_of(n: real) -> whole {
+  if n >= 255.0 {
+    return 255
+  } else if n <= 0.0 {
+    return 0
+  }
+  return to_whole(n)
+}
+
+// The ray of the first dot is ax, ay, az. bx.. leads one dot to the right, cx.. one down. All are 1 long in the direction we look.
+fn paint(g: Globe, ground: Ground, rings: Rings, fine: list of real, ax: real, ay: real, az: real, bx: real, by: real, bz: real, cx: real, cy: real, cz: real, wide: whole, high: whole) -> list of whole {
+  out = [] of whole
+  inside = g.ox * g.ox + g.oy * g.oy + g.oz * g.oz - 1.0
+  light_long = g.lx * g.lx + g.ly * g.ly + g.mz * g.mz
+  // Which side of the rings the light falls on, and which one we see.
+  same_side = g.oz * g.lz > 0.0
+  many_fine = length(fine)
+  across = to_real(ground.wide)
+  down = to_real(ground.high)
+  soft = g.haze * 0.035
+  // The map begins at 180 degrees west.
+  turn = 0.5 - g.turn / 360.0
+  set turn = turn - to_real(floor(turn))
+  ups = [] of real
+  if ground.wide > 0 {
+    for i in 0 to 2049 {
+      z = min(1.0, to_real(i) / 1024.0 - 1.0)
+      n = angle(sqrt(max(0.0, 1.0 - z * z)), z)
+      if n > 180.0 {
+        set n = n - 360.0
+      }
+      add n to ups
+    }
+  }
+  for y in 0 to high - 1 {
+    dx = ax + cx * to_real(y)
+    dy = ay + cy * to_real(y)
+    dz = (az + cz * to_real(y)) * g.k
+    for x in 1 to wide {
+      a = dx * dx + dy * dy + dz * dz
+      b = g.ox * dx + g.oy * dy + g.oz * dz
+      h = b * b - a * inside
+      red = 0.0
+      green = 0.0
+      blue = 0.0
+      // What still comes through from behind.
+      open_ = 1.0
+      hit = -1.0
+      if h > 0.0 and b < 0.0 {
+        set hit = (0.0 - b - sqrt(h)) / a
+      }
+      behind = 0.0
+      behind_light = 0.0
+      if rings.many > 0 and dz * g.oz < 0.0 {
+        t = 0.0 - g.oz / dz
+        px = g.ox + dx * t
+        py = g.oy + dy * t
+        q = px * px + py * py
+        long = sqrt(q)
+        place = (long - rings.from) * rings.steps
+        // How wide a stretch of the rings this dot sees. The flatter we look, the wider.
+        slant = sqrt(a) * g.k / (abs(dz) + 0.000001)
+        ahead = abs(dx * px + dy * py) / (long * sqrt(dx * dx + dy * dy) + 0.000001)
+        reach = 0.5 * g.dot * t * rings.steps * (1.0 + (slant - 1.0) * ahead)
+        low = max(0.0, place - reach)
+        top_ = min(to_real(rings.many - 1), place + reach)
+        if top_ - low > 0.0 {
+          cover = (sum_at(rings.cover, top_) - sum_at(rings.cover, low)) / (reach * 2.0)
+          light = (sum_at(rings.light, top_) - sum_at(rings.light, low)) / (reach * 2.0) / max(0.0001, cover)
+          if g.stripes > 0.0 and reach < 0.25 {
+            // Closer than the numbers go, even finer rings.
+            s = place * 9.0
+            i1 = to_whole(s)
+            s1 = s - to_real(i1)
+            set light = light * (1.0 + g.stripes * (1.0 - reach * 4.0) * (fine[i1 mod many_fine] * (1.0 - s1) + fine[(i1 + 1) mod many_fine] * s1 - 0.5))
+          }
+          if not same_side {
+            // From below, the light has to come through.
+            set light = light * (1.0 - cover) * 0.9 + 0.03
+          }
+          // In the shadow of the world?
+          pl = px * g.lx + py * g.ly
+          if pl < 0.0 {
+            s = pl * pl - light_long * (q - 1.0)
+            if s > 0.0 {
+              set light = light * max(0.02, 1.0 - s * 60.0)
+            }
+          }
+          if hit < 0.0 or t < hit {
+            set red = light * g.ring_red * cover
+            set green = light * g.ring_green * cover
+            set blue = light * g.ring_blue * cover
+            set open_ = 1.0 - cover
+          } else {
+            set behind = cover
+            set behind_light = light
+          }
+        }
+      }
+      if hit > 0.0 {
+        nx = g.ox + dx * hit
+        ny = g.oy + dy * hit
+        nz = g.oz + dz * hit
+        // The ground looks up like this.
+        ux = nx
+        uy = ny
+        uz = nz * g.k
+        long = 1.0 / sqrt(ux * ux + uy * uy + uz * uz)
+        facing = 0.0 - (dx * ux + dy * uy + dz / g.k * uz) * long / sqrt(dx * dx + dy * dy + dz * dz / (g.k * g.k))
+        gr = g.red
+        gg = g.green
+        gb = g.blue
+        if ground.wide > 0 {
+          // The direction around, as a share of a full circle: much quicker than angle, and good to a hundredth of a degree.
+          wx = abs(nx)
+          wy = abs(ny)
+          q = 0.0
+          if wx > wy {
+            r = wy / wx
+            r2 = r * r
+            set q = r * (0.1591543977 + r2 * (-0.0530287648 + r2 * (0.031548933 + r2 * (-0.0211550616 + r2 * (0.0128475411 + r2 * (-0.0055031232 + r2 * 0.0011361949))))))
+          } else if wy > 0.0 {
+            r = wx / wy
+            r2 = r * r
+            set q = 0.25 - r * (0.1591543977 + r2 * (-0.0530287648 + r2 * (0.031548933 + r2 * (-0.0211550616 + r2 * (0.0128475411 + r2 * (-0.0055031232 + r2 * 0.0011361949))))))
+          }
+          if nx < 0.0 {
+            set q = 0.5 - q
+          }
+          if ny < 0.0 {
+            set q = 1.0 - q
+          }
+          set q = q + turn
+          if q >= 1.0 {
+            set q = q - 1.0
+          }
+          // And up, from a table.
+          s = (nz + 1.0) * 1024.0
+          i0 = max(0, min(2047, to_whole(s)))
+          s0 = s - to_real(i0)
+          north = ups[i0] * (1.0 - s0) + ups[i0 + 1] * s0
+          u = q * across - 0.5
+          v = max(0.0, min(down - 1.001, (90.0 - north) / 180.0 * down - 0.5))
+          if u < 0.0 {
+            set u = u + across
+          }
+          i = to_whole(u)
+          j = to_whole(v)
+          fu = u - to_real(i)
+          fv = v - to_real(j)
+          p = j * ground.wide + i
+          p2 = p + 1
+          if i + 1 >= ground.wide {
+            set p2 = j * ground.wide
+          }
+          w1 = (1.0 - fu) * (1.0 - fv)
+          w2 = fu * (1.0 - fv)
+          w3 = (1.0 - fu) * fv
+          w4 = fu * fv
+          set gr = ground.red[p] * w1 + ground.red[p2] * w2 + ground.red[p + ground.wide] * w3 + ground.red[p2 + ground.wide] * w4
+          set gg = ground.green[p] * w1 + ground.green[p2] * w2 + ground.green[p + ground.wide] * w3 + ground.green[p2 + ground.wide] * w4
+          set gb = ground.blue[p] * w1 + ground.blue[p2] * w2 + ground.blue[p + ground.wide] * w3 + ground.blue[p2 + ground.wide] * w4
+          if g.stripes > 0.0 {
+            // Finer than the map is, along the winds.
+            set s = (north + 90.0) * 9.0
+            i1 = to_whole(s)
+            s1 = s - to_real(i1)
+            f1 = fine[i1 mod many_fine] * (1.0 - s1) + fine[(i1 + 1) mod many_fine] * s1
+            k = 1.0 + g.stripes * 0.4 * (f1 - 0.5)
+            set gr = gr * k
+            set gg = gg * k
+            set gb = gb * k
+          }
+        }
+        bright = 1.0
+        sun = (ux * g.lx + uy * g.ly + uz * g.lz) * long
+        if g.shines {
+          // The edge of a star is darker.
+          set bright = 0.42 + 0.58 * sqrt(max(0.0, facing))
+        } else {
+          // Air carries a little light around the edge of the night.
+          day = sun
+          if soft > 0.0 {
+            set day = (sun + soft * 2.0) / (1.0 + soft * 2.0)
+          }
+          if day > 0.0 and rings.many > 0 and g.lz * nz < 0.0 {
+            // The shadow of the rings.
+            s = 0.0 - nz / g.mz
+            rx = nx + g.lx * s
+            ry = ny + g.ly * s
+            place = (sqrt(rx * rx + ry * ry) - rings.from) * rings.steps
+            if place >= 1.0 and place < to_real(rings.many - 3) {
+              set day = day * (1.0 - (sum_at(rings.cover, place + 1.5) - sum_at(rings.cover, place - 1.0)) / 2.5 * 0.86)
+            }
+          }
+          set bright = max(0.0, day) * (0.62 + 0.38 * sqrt(max(0.0, facing))) + g.night
+        }
+        set gr = gr * bright
+        set gg = gg * bright
+        set gb = gb * bright
+        if g.haze > 0.0 {
+          // The more air we look through, the more of its color.
+          thick = 1.0 - facing
+          m = min(0.85, g.haze * (0.1 + 0.9 * thick * thick * thick))
+          air = max(0.0, min(1.0, sun * 1.6 + 0.3))
+          set gr = gr * (1.0 - m) + g.hr * m * air
+          set gg = gg * (1.0 - m) + g.hg * m * air
+          set gb = gb * (1.0 - m) + g.hb * m * air
+        }
+        // The edge: how much of the dot does it fill?
+        edge = 1.0
+        if h < a * g.dot * 4.0 {
+          near = sqrt(max(0.0, inside + 1.0 - b * b / a))
+          set edge = max(0.0, min(1.0, (1.0 - near) / (g.dot * hit * sqrt(a)) + 0.5))
+        }
+        if behind > 0.0 and edge < 1.0 {
+          c = behind * (1.0 - edge)
+          set red = red + open_ * behind_light * g.ring_red * c
+          set green = green + open_ * behind_light * g.ring_green * c
+          set blue = blue + open_ * behind_light * g.ring_blue * c
+          set red = red + open_ * gr * edge
+          set green = green + open_ * gg * edge
+          set blue = blue + open_ * gb * edge
+          set open_ = open_ * (1.0 - edge) * (1.0 - behind)
+        } else {
+          set red = red + open_ * gr * edge
+          set green = green + open_ * gg * edge
+          set blue = blue + open_ * gb * edge
+          set open_ = open_ * (1.0 - edge)
+        }
+      } else if g.haze > 0.0 and b < 0.0 {
+        // Past the edge there is still some air.
+        near = sqrt(max(0.0, inside + 1.0 - b * b / a)) - 1.0
+        if near < soft {
+          t = (0.0 - b) / a
+          sx = g.ox + dx * t
+          sy = g.oy + dy * t
+          sz = g.oz + dz * t
+          air = max(0.0, min(1.0, (sx * g.lx + sy * g.ly + sz * g.lz) * 1.6 + 0.3))
+          m = 1.0 - near / soft
+          set m = m * m * 0.8 * air * min(1.0, g.haze * 1.4)
+          set red = red + open_ * g.hr * m
+          set green = green + open_ * g.hg * m
+          set blue = blue + open_ * g.hb * m
+          set open_ = open_ * (1.0 - m)
+        }
+      }
+      if open_ >= 0.997 {
+        add 0 to out
+      } else {
+        // The colors are already as strong as they cover, so take that out again.
+        full = 1.0 / (1.0 - open_)
+        add byte_of((1.0 - open_) * 255.0) * 16777216 + byte_of(blue * full) * 65536 + byte_of(green * full) * 256 + byte_of(red * full) to out
+      }
+      set dx = dx + bx
+      set dy = dy + by
+      set dz = dz + bz * g.k
+    }
+  }
+  return out
+}

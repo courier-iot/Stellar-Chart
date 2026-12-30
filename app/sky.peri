@@ -1,0 +1,345 @@
+// The stars: reading them, drawing them, and finding one by its name or by a tap.
+use "maths.peri"
+use "worlds.peri"
+dock canvas
+
+shape Stars {
+  count: whole
+  // In light-years, from the Sun.
+  x: list of real
+  y: list of real
+  z: list of real
+  // How bright it is from one light-year away, so that a star of magnitude 0 counts as 1.
+  shine: list of real
+  // Absolute magnitude, and its color index.
+  size: list of real
+  hue: list of real
+  // Which of the sixteen colors it has.
+  tint: list of whole
+}
+
+// Where the eye is, and which way it looks. r is to the right, u up, f ahead.
+shape Eye {
+  x: real
+  y: real
+  z: real
+  r: Vec
+  u: Vec
+  f: Vec
+  // How many points one unit to the side is, one unit ahead.
+  zoom: real
+  w: real
+  h: real
+}
+
+shape Names {
+  // The number of the star of each row, in rising order, the rows, and the same in small letters.
+  star: list of whole
+  row: list of text
+  small: list of text
+}
+
+// Something that can be chosen: a world of the system that we are in, or a star.
+shape Pick {
+  world: whole
+  star: whole
+  name: text
+}
+
+fn no_stars() -> Stars {
+  return Stars {
+    count = 0,
+    x = [] of real,
+    y = [] of real,
+    z = [] of real,
+    shine = [] of real,
+    size = [] of real,
+    hue = [] of real,
+    tint = [] of whole,
+  }
+}
+
+fn read_stars(words: text) -> Stars {
+  s = no_stars()
+  for row in split(words, "\n") {
+    p = split(row, " ")
+    if length(p) == 5 {
+      add (to_real(p[0]) else 0.0) / 1000.0 to s.x
+      add (to_real(p[1]) else 0.0) / 1000.0 to s.y
+      add (to_real(p[2]) else 0.0) / 1000.0 to s.z
+      m = (to_real(p[3]) else 1000.0) / 100.0
+      add m to s.size
+      add ten_to(-0.4 * m) * 1063.7772 to s.shine
+      c = (to_real(p[4]) else 60.0) / 100.0
+      add c to s.hue
+      add max(0, min(15, floor((c + 0.4) * 6.67))) to s.tint
+      set s.count = s.count + 1
+    }
+  }
+  return s
+}
+
+fn read_names(words: text) -> Names {
+  n = Names { star = [] of whole, row = [] of text, small = [] of text }
+  for row in split(words, "\n") {
+    at = find(row, "\t")
+    if at > 0 {
+      add to_whole(part(row, 0, at)) else 0 to n.star
+      add row to n.row
+      add lower(row) to n.small
+    }
+  }
+  return n
+}
+
+// The parts of its row: number, name, other names, kind, constellation. Empty if it has no name.
+fn row_of(n: Names, star: whole) -> list of text {
+  low = 0
+  top_ = length(n.star) - 1
+  while low <= top_ {
+    half = (low + top_) / 2
+    if n.star[half] == star {
+      return split(n.row[half], "\t")
+    } else if n.star[half] < star {
+      set low = half + 1
+    } else {
+      set top_ = half - 1
+    }
+  }
+  return ["", "", "", "", ""]
+}
+
+fn star_name(n: Names, star: whole) -> text {
+  if star == 0 {
+    return "Sun"
+  }
+  name = row_of(n, star)[1]
+  if name == "" {
+    return "Star {grouped(star)}"
+  }
+  return name
+}
+
+// ---- what a color index tells ----
+
+fn warmth_of(hue: real) -> real {
+  c = max(-0.35, min(3.5, hue))
+  return 4600.0 * (1.0 / (0.92 * c + 1.7) + 1.0 / (0.92 * c + 0.62))
+}
+
+// About how large a star is, in km, out of how bright and how warm it is.
+fn star_radius(size: real, hue: real) -> real {
+  warm = max(2400.0, min(40000.0, warmth_of(hue)))
+  x = log_ten(warm) - 4.0
+  more = -8.499 * x * x * x * x + 13.421 * x * x * x - 8.131 * x * x - 3.901 * x - 0.438
+  bright = ten_to(0.4 * (4.74 - size - more))
+  return 695700.0 * sqrt(bright) / (warm / 5772.0 * (warm / 5772.0))
+}
+
+fn star_colors(crimson: truth) -> list of whole {
+  if crimson {
+    out = [] of whole
+    for i in 0 to 15 {
+      add dyed(255, 190 - i * 11, 196 - i * 10) to out
+    }
+    return out
+  }
+  return [
+    dyed(155, 178, 255),
+    dyed(162, 184, 255),
+    dyed(170, 191, 255),
+    dyed(186, 204, 255),
+    dyed(207, 219, 255),
+    dyed(228, 233, 255),
+    dyed(244, 242, 255),
+    dyed(255, 246, 237),
+    dyed(255, 240, 220),
+    dyed(255, 232, 200),
+    dyed(255, 222, 180),
+    dyed(255, 212, 160),
+    dyed(255, 200, 142),
+    dyed(255, 188, 122),
+    dyed(255, 174, 100),
+    dyed(255, 156, 80),
+  ]
+}
+
+// Where something is on the screen: x, y, and how far ahead. Behind us, that is below 0.
+fn seen_at(e: Eye, dx: real, dy: real, dz: real) -> Vec {
+  ahead = dx * e.f.x + dy * e.f.y + dz * e.f.z
+  if ahead <= 0.0 {
+    return vec(0.0, 0.0, -1.0)
+  }
+  k = e.zoom / ahead
+  return vec(e.w * 0.5 + (dx * e.r.x + dy * e.r.y + dz * e.r.z) * k, e.h * 0.5 - (dx * e.u.x + dy * e.u.y + dz * e.u.z) * k, ahead)
+}
+
+// One star, "times_" as bright as the faintest that we show.
+fn one_star(x: real, y: real, times_: real, color: whole, dot: real) {
+  root = sqrt(times_)
+  half = sqrt(root)
+  strength = min(1.0, 0.16 + 0.17 * root)
+  ink = color - (255 - to_whole(strength * 255.0)) * 16777216
+  if half < 1.9 {
+    side = (0.9 + half * 0.35) * dot
+    canvas.box(x - side * 0.5, y - side * 0.5, side, side, ink)
+    return
+  }
+  radius = min(4.5, half * 0.5) * dot
+  if half > 2.4 {
+    canvas.glow(x, y, min(26.0, radius * 4.5), color - 160 * 16777216)
+  }
+  canvas.circle(x, y, radius, color)
+}
+
+// All stars but one. Gives how far the closest one is, in light-years.
+fn draw_stars(s: Stars, e: Eye, but: whole, faintest: real, colors: list of whole, dot: real) -> real {
+  closest = 1000000000000.0
+  limit = 1.0 / faintest
+  left = e.w * 0.5 / e.zoom
+  up = e.h * 0.5 / e.zoom
+  for i in 0 to s.count - 1 {
+    dx = s.x[i] - e.x
+    dy = s.y[i] - e.y
+    dz = s.z[i] - e.z
+    far = dx * dx + dy * dy + dz * dz
+    if far < closest and i != but {
+      set closest = far
+    }
+    bright = s.shine[i] * limit
+    if bright > far and i != but {
+      ahead = dx * e.f.x + dy * e.f.y + dz * e.f.z
+      if ahead > 0.0 {
+        a = dx * e.r.x + dy * e.r.y + dz * e.r.z
+        b = dx * e.u.x + dy * e.u.y + dz * e.u.z
+        if abs(a) < left * ahead and abs(b) < up * ahead {
+          one_star(e.w * 0.5 + a / ahead * e.zoom, e.h * 0.5 - b / ahead * e.zoom, bright / far, colors[s.tint[i]], dot)
+        }
+      }
+    }
+  }
+  return sqrt(closest)
+}
+
+// The star at a place on the screen, or -1. The brighter, the easier to hit.
+fn star_there(s: Stars, e: Eye, but: whole, faintest: real, x: real, y: real, reach: real) -> whole {
+  best = -1
+  most = 0.0
+  for i in 0 to s.count - 1 {
+    dx = s.x[i] - e.x
+    dy = s.y[i] - e.y
+    dz = s.z[i] - e.z
+    far = dx * dx + dy * dy + dz * dz
+    if s.shine[i] > far * faintest and i != but {
+      p = seen_at(e, dx, dy, dz)
+      if p.z > 0.0 {
+        off = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)
+        if off < reach * reach {
+          good = sqrt(s.shine[i] / (far * faintest)) / (off + 12.0)
+          if good > most {
+            set most = good
+            set best = i
+          }
+        }
+      }
+    }
+  }
+  return best
+}
+
+// Up to "many" stars whose names have these words in them, the best ones first.
+fn stars_named(n: Names, words: text, many: whole) -> list of Pick {
+  want = lower(trim(words))
+  out = [] of Pick
+  if want == "" {
+    return out
+  }
+  for round_ in 0 to 2 {
+    for i in 0 to length(n.small) - 1 {
+      if has(n.small[i], want) and length(out) < many {
+        p = split(n.small[i], "\t")
+        fits = p[1] == want or has("|{p[2]}|", "|{want}|")
+        rank = 2
+        if fits {
+          set rank = 0
+        } else if starts(p[1], want) or has("|{p[2]}", "|{want}") {
+          set rank = 1
+        }
+        if rank == round_ and (has(p[1], want) or has(p[2], want)) {
+          add Pick { world = -1, star = n.star[i], name = split(n.row[i], "\t")[1] } to out
+        }
+      }
+    }
+  }
+  return out
+}
+
+// ---- other suns and their planets ----
+
+fn known(words: text) -> real {
+  return to_real(words) else 0.0
+}
+
+// About how large a planet is in km, if only its mass is known (in Jupiters).
+fn guessed_radius(mass: real) -> real {
+  earths = mass * 317.83
+  if earths <= 0.0 {
+    return 12000.0
+  } else if earths < 2.0 {
+    return 6371.0 * raised(earths, 0.28)
+  } else if earths < 130.0 {
+    return 6371.0 * 1.214 * raised(earths / 2.0, 0.59)
+  }
+  return 71492.0
+}
+
+// A star with what is known to go around it. "rows" are its rows of planets.txt.
+fn family_of(s: Stars, n: Names, star: whole, rows: list of text) -> list of World {
+  if star == 0 {
+    return sun_family()
+  }
+  radius = star_radius(s.size[star], s.hue[star])
+  name = star_name(n, star)
+  color = star_colors(false)[s.tint[star]]
+  north = unit_of(vec(0.1 * sin(to_real(star * 37 mod 360)), 0.4 * cos(to_real(star * 91 mod 360)), 0.9))
+  out = [world(name, "star", -1, radius, 0.0, 0.0, 0.0, "", color, north, 0.0, 8.0, 1.0, "How large it is, we worked out from how bright and how warm it is.")]
+  k = 0
+  for row in rows {
+    p = split(row, "\t")
+    if length(p) == 8 {
+      set k = k + 1
+      period = known(p[3])
+      far = known(p[2])
+      if far <= 0.0 {
+        set far = raised(max(0.2, period) / 365.25, 0.6667)
+      }
+      if period <= 0.0 {
+        set period = 365.25 * raised(far, 1.5)
+      }
+      mass = known(p[4])
+      size = known(p[5]) * 71492.0
+      say = "Its size is measured."
+      if size <= 0.0 {
+        set size = guessed_radius(mass)
+        set say = "Its size is a guess from its mass."
+      }
+      map = "mercury"
+      color2 = dyed(176, 160, 146)
+      if size > 45000.0 {
+        set map = "jupiter"
+        set color2 = dyed(214, 188, 160)
+      } else if size > 14000.0 {
+        set map = "neptune"
+        set color2 = dyed(120, 160, 210)
+      }
+      one = world(p[1], "planet", 0, size, 0.0, far * unit_au, period, map, color2, north, 0.0, 200.0, 0.4, "Found in {p[6]}. {say} Nobody has seen it up close, so what it looks like here is made up.")
+      set one.start = to_real(star * 53 + k * 137 mod 360)
+      if size > 14000.0 {
+        set one.haze = 0.4
+        set one.haze_color = color2
+      }
+      add one to out
+    }
+  }
+  return out
+}

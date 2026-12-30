@@ -1,0 +1,7 @@
+stars.txt, names.txt and constellations.txt are made from the HYG database by David Nash (astronexus),
+https://codeberg.org/astronexus/hyg, version 4.1, which is licensed under the Creative Commons
+Attribution-ShareAlike 4.0 International License: https://creativecommons.org/licenses/by-sa/4.0/
+
+Changes: stars without a known distance were left out, distances are in light-years, only some columns were
+kept, names were written out, and stars that are only in the Open Exoplanet Catalogue were added.
+These three files are therefore under the same license.

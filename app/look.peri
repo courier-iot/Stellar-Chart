@@ -1,0 +1,410 @@
+// The look: crimson on black, heavy plates with cut corners, as in Stellar Forge. Whatever can be clicked
+// gives back its Spot, so that drawing and clicking always agree.
+dock canvas
+
+shape Look {
+  raw: truth
+  night: whole
+  plate: whole
+  lifted: whole
+  main: whole
+  wash: whole
+  // For letters on the main color.
+  ink: whole
+  pale: whole
+  dim: whole
+  faint: whole
+  live: whole
+  warn: whole
+  string: whole
+  // What the finger is on.
+  hit: text
+}
+
+// Something to tap.
+shape Spot {
+  name: text
+  x: real
+  y: real
+  wide: real
+  high: real
+}
+
+fn foundry() -> Look {
+  return Look {
+    raw = false,
+    night = canvas.color(9, 6, 7),
+    plate = canvas.color(26, 19, 21),
+    lifted = canvas.color(43, 32, 35),
+    main = canvas.color(242, 54, 74),
+    wash = canvas.color(42, 12, 18),
+    ink = canvas.color(13, 3, 5),
+    pale = canvas.color(241, 228, 228),
+    dim = canvas.color(173, 148, 150),
+    faint = canvas.color(133, 104, 108),
+    live = canvas.color(95, 214, 208),
+    warn = canvas.color(255, 184, 61),
+    string = canvas.color(240, 165, 143),
+    hit = "",
+  }
+}
+
+fn inside(s: Spot, x: real, y: real) -> truth {
+  return x >= s.x and x < s.x + s.wide and y >= s.y and y < s.y + s.high
+}
+
+// The name of what is there. Later ones lie on top.
+fn spot_at(spots: list of Spot, x: real, y: real) -> text {
+  name = ""
+  for spot in spots {
+    if inside(spot, x, y) and spot.name != "" {
+      set name = spot.name
+    }
+  }
+  return name
+}
+
+// ---- letters ----
+
+// Width of one letter at this size. All are as wide.
+fn cell(size: real) -> real {
+  return canvas.text_width("MMMMMMMMMM", size) / 10.0
+}
+
+fn shorten(t: text, size: real, room: real) -> text {
+  most = floor(room / cell(size))
+  if length(t) <= most {
+    return t
+  }
+  return "{part(t, 0, max(0, most - 1))}…"
+}
+
+// Break a text into rows that fit, between words.
+fn rows_of(t: text, size: real, room: real) -> list of text {
+  out = [] of text
+  most = max(8, floor(room / cell(size)))
+  for line in split(t, "\n") {
+    // Keep the empty space before a line.
+    row = indent_of(line)
+    fresh = true
+    for whole_word in split(after_col(line, length(row)), " ") {
+      word = whole_word
+      // A word that is longer than a row goes on in the next one.
+      while length(word) > most {
+        if not fresh and trim(row) != "" {
+          add row to out
+          set row = ""
+        }
+        room_ = max(1, most - length(row))
+        add "{row}{part(word, 0, room_)}" to out
+        set word = after_col(word, room_)
+        set row = ""
+        set fresh = true
+      }
+      if fresh {
+        set row = "{row}{word}"
+        set fresh = false
+      } else if length(row) + 1 + length(word) > most {
+        add row to out
+        set row = word
+      } else {
+        set row = "{row} {word}"
+      }
+    }
+    add row to out
+  }
+  return out
+}
+
+fn heavy(words: text, x: real, y: real, size: real, color: whole) {
+  if size >= 20.0 {
+    // The built-in letters are pictures, which get blurry when they are this large.
+    canvas.use_font(canvas.font("heavy.ttf"))
+    canvas.write(words, x, y, size, color)
+    canvas.use_font(0)
+    canvas.bold(false)
+    return
+  }
+  canvas.bold(true)
+  canvas.write(words, x, y, size, color)
+  canvas.bold(false)
+}
+
+fn middle(words: text, x: real, y: real, wide: real, size: real, color: whole) {
+  canvas.write(words, x + (wide - canvas.text_width(words, size)) / 2.0, y, size, color)
+}
+
+// Rows of words from y down. Gives where they end.
+fn paragraph(words: text, x: real, y: real, wide: real, size: real, color: whole) -> real {
+  at = y
+  for row in rows_of(words, size, wide) {
+    canvas.write(row, x, at, size, color)
+    set at = at + size * 1.45
+  }
+  return at
+}
+
+// Raw feed talks in small letters, Foundry in large ones.
+fn voice(l: Look, words: text) -> text {
+  if l.raw {
+    return lower(words)
+  }
+  return upper(words)
+}
+
+// ---- parts ----
+
+// A plate with two corners cut off.
+fn plate(x: real, y: real, wide: real, high: real, cut: real, color: whole) {
+  canvas.new_path()
+  canvas.move_to(x + cut, y)
+  canvas.line_to(x + wide, y)
+  canvas.line_to(x + wide, y + high - cut)
+  canvas.line_to(x + wide - cut, y + high)
+  canvas.line_to(x, y + high)
+  canvas.line_to(x, y + cut)
+  canvas.close_path()
+  canvas.fill(color)
+}
+
+// The strip below each title.
+fn strip(l: Look, y: real) {
+  wide = canvas.width()
+  if l.raw {
+    canvas.box(20.0, y + 8.0, wide - 40.0, 1.0, l.main)
+    return
+  }
+  canvas.new_path()
+  for i in 0 to 6 {
+    x = to_real(i) * 14.0
+    canvas.move_to(x + 9.0, y)
+    canvas.line_to(x + 16.0, y)
+    canvas.line_to(x + 7.0, y + 9.0)
+    canvas.line_to(x, y + 9.0)
+    canvas.close_path()
+  }
+  canvas.fill(l.main)
+  canvas.box(108.0, y + 7.0, wide - 108.0, 2.0, l.main)
+}
+
+// Turns while something is busy. 'turn' is in degrees.
+fn spinner(l: Look, x: real, y: real, radius: real, turn: real) {
+  thick = radius * 0.4
+  if l.raw {
+    set thick = 3.0
+  }
+  if l.raw {
+    canvas.ring(x, y, radius, thick, l.lifted)
+    canvas.new_path()
+    canvas.arc_to(x, y, radius - 1.5, turn, 100.0)
+    canvas.stroke(thick, l.main)
+    return
+  }
+  canvas.new_path()
+  for i in 0 to 2 {
+    from = turn + to_real(i) * 120.0
+    outer = radius
+    inner = radius - thick
+    // Each piece goes around outside, and back inside.
+    for step_ in 0 to 7 {
+      a = from + to_real(step_) * 13.0
+      if step_ == 0 {
+        canvas.move_to(x + cos(a) * outer, y + sin(a) * outer)
+      } else {
+        canvas.line_to(x + cos(a) * outer, y + sin(a) * outer)
+      }
+    }
+    for step_ in 0 to 7 {
+      a = from + to_real(7 - step_) * 13.0
+      canvas.line_to(x + cos(a) * inner, y + sin(a) * inner)
+    }
+    canvas.close_path()
+  }
+  canvas.fill(l.main)
+  canvas.circle(x, y, radius * 0.24, l.main)
+  // Two corners of a frame.
+  far = radius + 8.0
+  for side in [-1.0, 1.0] {
+    canvas.box(x + side * far - (side + 1.0) * 6.0, y + side * far - 1.0, 12.0, 2.0, l.main)
+    canvas.box(x + side * far - 1.0, y + side * far - (side + 1.0) * 6.0, 2.0, 12.0, l.main)
+  }
+}
+
+// Fills up from the left. Below 0 it isn't known how far it is.
+fn load_bar(l: Look, x: real, y: real, wide: real, share: real, turn: real) {
+  if l.raw {
+    canvas.box(x, y + 11.0, wide, 6.0, l.lifted)
+    if share >= 0.0 {
+      canvas.box(x, y + 11.0, wide * share, 6.0, l.main)
+    } else {
+      canvas.box(x + (wide - 60.0) * (0.5 + sin(turn) / 2.0), y + 11.0, 60.0, 6.0, l.main)
+    }
+    return
+  }
+  plate(x, y, wide, 30.0, 10.0, l.main)
+  plate(x + 1.5, y + 1.5, wide - 3.0, 27.0, 9.4, l.night)
+  room = wide - 10.0
+  if share > 0.0 {
+    long = max(16.0, room * share)
+    canvas.new_path()
+    canvas.move_to(x + 11.0, y + 5.0)
+    canvas.line_to(x + 5.0 + long, y + 5.0)
+    if share >= 1.0 {
+      canvas.line_to(x + 5.0 + long, y + 19.0)
+      canvas.line_to(x + long - 1.0, y + 25.0)
+    } else {
+      canvas.line_to(x + long - 7.0, y + 25.0)
+    }
+    canvas.line_to(x + 5.0, y + 25.0)
+    canvas.line_to(x + 5.0, y + 11.0)
+    canvas.close_path()
+    canvas.fill(l.main)
+  } else if share < 0.0 {
+    at = x + 12.0 + (wide - 84.0) * (0.5 + sin(turn) / 2.0)
+    canvas.box(at, y + 5.0, 60.0, 20.0, l.main)
+  }
+}
+
+// How: "strong" is the main one, "plain" any other, and "off" can't be tapped now.
+fn button(l: Look, name: text, words: text, how: text, x: real, y: real, wide: real, high: real) -> Spot {
+  spot = Spot { name = name, x = x, y = y, wide = wide, high = high }
+  if how == "off" {
+    set spot.name = ""
+  }
+  hit = l.hit == name and how != "off"
+  if l.raw {
+    edge = l.lifted
+    color = l.pale
+    if how == "strong" {
+      set edge = l.main
+      set color = l.main
+    } else if how == "off" {
+      set color = l.faint
+    }
+    if hit {
+      canvas.box(x, y, wide, high, l.wash)
+    }
+    canvas.box(x, y, wide, 1.0, edge)
+    say = lower(words)
+    letter_ = part(say, 0, 1)
+    if letter_ == "+" {
+      set say = part(say, 1, length(say))
+    } else if say == "stop" {
+      set letter_ = "x"
+    }
+    set say = shorten("[{letter_}] {say}", 15.0, wide)
+    if how == "strong" {
+      heavy(say, x, y + high / 2.0 - 10.0, 15.0, color)
+    } else {
+      canvas.write(say, x, y + high / 2.0 - 10.0, 15.0, color)
+    }
+    return spot
+  }
+  fill = l.lifted
+  color = l.pale
+  if how == "strong" {
+    set fill = l.main
+    set color = l.ink
+  } else if how == "off" {
+    set fill = l.plate
+    set color = l.faint
+  }
+  plate(x, y, wide, high, min(14.0, high * 0.24), fill)
+  if hit {
+    plate(x, y, wide, high, min(14.0, high * 0.24), canvas.see_through(l.pale, 0.25))
+  }
+  size = 15.0
+  if wide < 130.0 {
+    set size = 13.0
+  }
+  say = shorten(upper(words), size, wide - 12.0)
+  canvas.bold(true)
+  middle(say, x, y + high / 2.0 - size * 0.68, wide, size, color)
+  canvas.bold(false)
+  return spot
+}
+
+fn after_col(line: text, col: whole) -> text {
+  return part(line, col, length(line))
+}
+
+fn indent_of(line: text) -> text {
+  n = 0
+  all = letters(line)
+  while n < length(all) {
+    if all[n] != " " {
+      stop
+    }
+    set n = n + 1
+  }
+  return part(line, 0, n)
+}
+
+// The end of a log: what went wrong stands out, and so does what is fine again.
+fn draw_lines(look: Look, lines: list of text, x: real, y: real, wide: real, high: real, moved_: real) {
+  canvas.box(x, y, wide, high, look.plate)
+  canvas.box(x, y, 2.0, high, look.main)
+  if length(lines) == 0 {
+    canvas.write("Nothing yet", x + 16.0, y + 14.0, 13.0, look.dim)
+    return
+  }
+  canvas.only(x, y + 4.0, wide, high - 8.0)
+  at = y + high - 12.0 + moved_
+  for behind in 1 to length(lines) {
+    line = lines[length(lines) - behind]
+    // The day is only interesting if it isn't this one.
+    words = part(line, 11, length(line))
+    rest_ = part(words, 10, length(words))
+    rows = rows_of(rest_, 13.0, wide - 100.0)
+    set at = at - to_real(length(rows)) * 18.0 - 3.0
+    if at > y + high {
+      skip
+    }
+    if at < y - 20.0 {
+      stop
+    }
+    color = look.pale
+    if starts(rest_, "WARNING") {
+      set color = look.main
+    } else if starts(rest_, "  ") {
+      // The steps of a rescue.
+      set color = look.dim
+    } else if has(line, "is up") or has(line, "does well") or has(rest_, "n duty") {
+      set color = look.live
+    } else if has(line, "killed") or has(line, "crash") or has(line, "hung") or has(line, "hangs") or has(line, "damaged") or has(line, "is gone") or has(line, "ended") {
+      set color = look.warn
+    }
+    canvas.write(part(words, 0, 8), x + 14.0, at + 1.0, 11.0, look.faint)
+    for i in 0 to length(rows) - 1 {
+      canvas.write(rows[i], x + 80.0, at + to_real(i) * 18.0, 13.0, color)
+    }
+  }
+  canvas.everywhere()
+}
+
+fn long(seconds: whole) -> text {
+  if seconds < 120 {
+    return "{seconds} s"
+  } else if seconds < 7200 {
+    return "{seconds / 60} min"
+  } else if seconds < 172800 {
+    return "{seconds / 3600} h"
+  }
+  return "{seconds / 86400} days"
+}
+
+fn holds(words: list of text, word: text) -> truth {
+  for one in words {
+    if one == word {
+      return true
+    }
+  }
+  return false
+}
+
+fn two(n: whole) -> text {
+  if n < 10 {
+    return "0{n}"
+  }
+  return "{n}"
+}

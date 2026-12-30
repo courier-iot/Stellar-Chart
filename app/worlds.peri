@@ -1,0 +1,230 @@
+// The Sun, its planets and moons: how large they are, where they are at a time, and how they turn. Where the numbers are from is in DATA.md.
+use "maths.peri"
+
+// How a planet goes around: the numbers of the year 2000, and how they change in a hundred years.
+shape Path {
+  a: real
+  a_: real
+  e: real
+  e_: real
+  i: real
+  i_: real
+  l: real
+  l_: real
+  w: real
+  w_: real
+  n: real
+  n_: real
+}
+
+shape World {
+  name: text
+  // "star", "planet" or "moon", and the place of what it goes around in the list.
+  kind: text
+  home: whole
+  // In kilometers, and how flat it is.
+  radius: real
+  flat: real
+  // Its way: far from its home in km, and days for once around, negative if backwards. Planets of the Sun have a Path.
+  far: real
+  period: real
+  start: real
+  path: whole
+  map: text
+  color: whole
+  // Which way its north looks, and how it turns: degrees at the start of 2000, and for each day.
+  north: Vec
+  turned: real
+  turns: real
+  // How much of its light it throws back.
+  light: real
+  haze: real
+  haze_color: whole
+  ringed: truth
+  about: text
+}
+
+fn paths() -> list of Path {
+  return [
+    path(0.38709927, 0.00000037, 0.20563593, 0.00001906, 7.00497902, -0.00594749, 252.2503235, 149472.67411175, 77.45779628, 0.16047689, 48.33076593, -0.12534081),
+    path(0.72333566, 0.0000039, 0.00677672, -0.00004107, 3.39467605, -0.0007889, 181.9790995, 58517.81538729, 131.60246718, 0.00268329, 76.67984255, -0.27769418),
+    path(1.00000261, 0.00000562, 0.01671123, -0.00004392, -0.00001531, -0.01294668, 100.46457166, 35999.37244981, 102.93768193, 0.32327364, 0.0, 0.0),
+    path(1.52371034, 0.00001847, 0.0933941, 0.00007882, 1.84969142, -0.00813131, -4.55343205, 19140.30268499, -23.94362959, 0.44441088, 49.55953891, -0.29257343),
+    path(5.202887, -0.00011607, 0.04838624, -0.00013253, 1.30439695, -0.00183714, 34.39644051, 3034.74612775, 14.72847983, 0.21252668, 100.47390909, 0.20469106),
+    path(9.53667594, -0.0012506, 0.05386179, -0.00050991, 2.48599187, 0.00193609, 49.95424423, 1222.49362201, 92.59887831, -0.41897216, 113.66242448, -0.28867794),
+    path(19.18916464, -0.00196176, 0.04725744, -0.00004397, 0.77263783, -0.00242939, 313.23810451, 428.48202785, 170.9542763, 0.40805281, 74.01692503, 0.04240589),
+    path(30.06992276, 0.00026291, 0.00859048, 0.00005105, 1.77004347, 0.00035372, -55.12002969, 218.45945325, 44.96476227, -0.32241464, 131.78422574, -0.00508664),
+    path(39.48211675, -0.00031596, 0.2488273, 0.0000517, 17.14001206, 0.00004818, 238.92903833, 145.20780515, 224.06891629, -0.04062942, 110.30393684, -0.01183482),
+  ]
+}
+
+fn path(a: real, a_: real, e: real, e_: real, i: real, i_: real, l: real, l_: real, w: real, w_: real, n: real, n_: real) -> Path {
+  return Path {
+    a = a,
+    a_ = a_,
+    e = e,
+    e_ = e_,
+    i = i,
+    i_ = i_,
+    l = l,
+    l_ = l_,
+    w = w,
+    w_ = w_,
+    n = n,
+    n_ = n_,
+  }
+}
+
+fn world(name: text, kind: text, home: whole, radius: real, flat: real, far: real, period: real, map: text, color: whole, north: Vec, turned: real, turns: real, light: real, about: text) -> World {
+  return World {
+    name = name,
+    kind = kind,
+    home = home,
+    radius = radius,
+    flat = flat,
+    far = far,
+    period = period,
+    start = 0.0,
+    path = -1,
+    map = map,
+    color = color,
+    north = north,
+    turned = turned,
+    turns = turns,
+    light = light,
+    haze = 0.0,
+    haze_color = 0,
+    ringed = false,
+    about = about,
+  }
+}
+
+fn dyed(red: whole, green: whole, blue: whole) -> whole {
+  return 4278190080 + blue * 65536 + green * 256 + red
+}
+
+// Our own.
+fn sun_family() -> list of World {
+  out = [
+    world("Sun", "star", -1, 695700.0, 0.0, 0.0, 0.0, "", dyed(255, 244, 232), from_sky(286.13, 63.87), 84.176, 14.1844, 1.0, "109 Earths fit side by side across it. Its light needs 8 minutes to us."),
+    world("Mercury", "planet", 0, 2440.53, 0.0, 0.0, 87.97, "mercury", dyed(150, 140, 130), from_sky(281.01, 61.41), 329.5469, 6.1385025, 0.14, "The smallest planet, and the closest to the Sun. No map here: its craters are made up."),
+    world("Venus", "planet", 0, 6051.8, 0.0, 0.0, 224.7, "venus", dyed(236, 214, 170), from_sky(272.76, 67.16), 160.2, -1.4813688, 0.69, "Nearly as large as the Earth. You see the ground as radar shows it. In truth it's hidden below bright clouds."),
+    world("Earth", "planet", 0, 6378.137, 0.0033528, 0.0, 365.256, "earth", dyed(110, 150, 210), vec(0.0, 0.0, 1.0), 190.147, 360.9856235, 0.43, "Home. The clouds are made up, the land isn't."),
+    world("Mars", "planet", 0, 3396.19, 0.00589, 0.0, 686.98, "mars", dyed(222, 130, 82), from_sky(317.681, 52.887), 176.63, 350.89198226, 0.17, "Half as wide as the Earth, with a day that is only 40 minutes longer."),
+    world("Jupiter", "planet", 0, 71492.0, 0.06487, 0.0, 4332.59, "jupiter", dyed(226, 204, 176), from_sky(268.057, 64.495), 284.95, 870.536, 0.54, "More than twice as heavy as all other planets together. It turns once in less than 10 hours."),
+    world("Saturn", "planet", 0, 60268.0, 0.09796, 0.0, 10759.22, "saturn", dyed(232, 212, 168), from_sky(40.589, 83.537), 38.9, 810.7939024, 0.5, "Its rings reach 140,000 km out, but are mostly only about 10 meters thick."),
+    world("Uranus", "planet", 0, 25559.0, 0.02293, 0.0, 30688.5, "uranus", dyed(178, 216, 224), from_sky(257.311, -15.175), 203.81, -501.1600928, 0.49, "It lies on its side, so each pole has 42 years of day and 42 of night."),
+    world("Neptune", "planet", 0, 24764.0, 0.01708, 0.0, 60195.0, "neptune", dyed(96, 140, 220), from_sky(299.36, 43.46), 253.18, 536.3128492, 0.44, "The farthest planet. Sunlight is 900 times weaker here than on the Earth."),
+    world("Pluto", "planet", 0, 1188.3, 0.0, 0.0, 90560.0, "pluto", dyed(214, 190, 166), from_sky(132.993, -6.163), 302.695, 56.3625225, 0.52, "A dwarf planet, smaller than our Moon."),
+    world("Moon", "moon", 3, 1737.4, 0.0, 384400.0, 27.321661, "moon", dyed(170, 166, 160), from_sky(269.9949, 66.5392), 38.3213, 13.17635815, 0.12, "30 Earths would fit between it and us. The far side is made up here."),
+    world("Io", "moon", 5, 1821.6, 0.0, 421800.0, 1.769138, "io", dyed(220, 200, 120), from_sky(268.05, 64.5), 200.39, 203.4889538, 0.63, "Hundreds of volcanoes. Jupiter kneads it with its pull."),
+    world("Europa", "moon", 5, 1560.8, 0.0, 671100.0, 3.551181, "europa", dyed(214, 202, 184), from_sky(268.08, 64.51), 36.022, 101.3747235, 0.67, "Below its ice lies an ocean with more water than all of ours."),
+    world("Ganymede", "moon", 5, 2631.2, 0.0, 1070400.0, 7.154553, "ganymede", dyed(156, 146, 134), from_sky(268.2, 64.57), 44.064, 50.3176081, 0.43, "The largest moon of all, larger than Mercury."),
+    world("Callisto", "moon", 5, 2410.3, 0.0, 1882700.0, 16.689018, "callisto", dyed(122, 110, 98), from_sky(268.72, 64.83), 259.51, 21.5710715, 0.17, "One of the most cratered places that we know."),
+    world("Mimas", "moon", 6, 198.2, 0.0, 185539.0, 0.942422, "mimas", dyed(180, 178, 176), from_sky(40.66, 83.52), 333.46, 381.994555, 0.96, "One crater is a third as wide as the whole moon."),
+    world("Enceladus", "moon", 6, 252.1, 0.0, 237948.0, 1.370218, "enceladus", dyed(228, 232, 236), from_sky(40.66, 83.52), 6.32, 262.7318996, 1.0, "It sprays water from cracks at its south pole into space."),
+    world("Tethys", "moon", 6, 531.1, 0.0, 294619.0, 1.887802, "tethys", dyed(206, 204, 200), from_sky(40.66, 83.52), 8.95, 190.6979085, 0.8, "Made of ice, nearly all of it."),
+    world("Dione", "moon", 6, 561.4, 0.0, 377396.0, 2.736915, "dione", dyed(188, 186, 182), from_sky(40.66, 83.52), 357.6, 131.5349316, 0.7, "Bright cliffs of ice cross one of its sides."),
+    world("Rhea", "moon", 6, 763.8, 0.0, 527108.0, 4.518212, "rhea", dyed(182, 178, 172), from_sky(40.38, 83.55), 235.16, 79.6900478, 0.7, "The second largest moon of Saturn."),
+    world("Titan", "moon", 6, 2574.7, 0.0, 1221870.0, 15.945, "titan", dyed(222, 172, 92), from_sky(39.4827, 83.4279), 186.5855, 22.5769768, 0.22, "The only moon with thick air, and with lakes, of liquid gas."),
+    world("Iapetus", "moon", 6, 734.5, 0.0, 3560820.0, 79.3215, "iapetus", dyed(150, 140, 126), from_sky(318.16, 75.03), 355.2, 4.5379572, 0.3, "One half is dark as coal, the other bright as snow."),
+    world("Triton", "moon", 8, 1353.4, 0.0, 354759.0, -5.876854, "triton", dyed(212, 198, 188), from_sky(299.36, 41.17), 296.53, -61.2572637, 0.76, "It goes around backwards, so Neptune most likely caught it. No map here: its ground is made up."),
+  ]
+  for i in 1 to 9 {
+    set out[i].path = i - 1
+  }
+  // Where the moons are on their way is only right for the Moon.
+  for i in 11 to length(out) - 1 {
+    set out[i].start = out[i].turned + 180.0
+  }
+  set out[2].haze = 0.5
+  set out[2].haze_color = dyed(250, 226, 170)
+  set out[3].haze = 0.75
+  set out[3].haze_color = dyed(120, 176, 255)
+  set out[4].haze = 0.18
+  set out[4].haze_color = dyed(236, 190, 160)
+  set out[7].haze = 0.35
+  set out[7].haze_color = dyed(180, 230, 240)
+  set out[8].haze = 0.35
+  set out[8].haze_color = dyed(120, 170, 250)
+  for i in 11 to length(out) - 1 {
+    if out[i].name == "Titan" {
+      set out[i].haze = 1.0
+      set out[i].haze_color = dyed(236, 176, 92)
+    }
+  }
+  set out[6].ringed = true
+  return out
+}
+
+// Where a planet is, in km from the Sun.
+fn on_path(p: Path, days: real) -> Vec {
+  t = days / 36525.0
+  // The slow changes are only known for some thousand years.
+  slow = max(-30.0, min(30.0, t))
+  e = p.e + p.e_ * slow
+  w = p.w + p.w_ * slow
+  mean = p.l + p.l_ * t - w
+  set mean = mean - 360.0 * to_real(floor(mean / 360.0))
+  x = mean + e * 57.29577951308232 * sin(mean)
+  for k in 1 to 8 {
+    set x = x + (mean + e * 57.29577951308232 * sin(x) - x) / (1.0 - e * cos(x))
+  }
+  return on_ellipse(p, slow, x)
+}
+
+// The same for a place on its way: 0 to 360, starting closest to the Sun.
+fn on_ellipse(p: Path, t: real, x: real) -> Vec {
+  a = (p.a + p.a_ * t) * unit_au
+  e = p.e + p.e_ * t
+  i = p.i + p.i_ * t
+  n = p.n + p.n_ * t
+  o = p.w + p.w_ * t - n
+  u = a * (cos(x) - e)
+  v = a * sqrt(1.0 - e * e) * sin(x)
+  return from_ecliptic(vec((cos(o) * cos(n) - sin(o) * sin(n) * cos(i)) * u + (-sin(o) * cos(n) - cos(o) * sin(n) * cos(i)) * v, (cos(o) * sin(n) + sin(o) * cos(n) * cos(i)) * u + (-sin(o) * sin(n) + cos(o) * cos(n) * cos(i)) * v, sin(o) * sin(i) * u + cos(o) * sin(i) * v))
+}
+
+// Our Moon, in km from the Earth, to about half a degree.
+fn moon_at(days: real) -> Vec {
+  l = 218.316 + 13.176396 * days
+  m = 134.963 + 13.064993 * days
+  f = 93.272 + 13.22935 * days
+  d = 297.85 + 12.190749 * days
+  s = 357.529 + 0.98560028 * days
+  east = l + 6.289 * sin(m) + 1.274 * sin(2.0 * d - m) + 0.658 * sin(2.0 * d) + 0.214 * sin(2.0 * m) - 0.186 * sin(s) - 0.0000382 * days
+  up = 5.128 * sin(f) + 0.281 * sin(m + f) + 0.278 * sin(m - f)
+  far = 385001.0 - 20905.0 * cos(m) - 3699.0 * cos(2.0 * d - m) - 2956.0 * cos(2.0 * d)
+  return from_ecliptic(times(vec(cos(up) * cos(east), cos(up) * sin(east), sin(up)), far))
+}
+
+// Two directions in the plane that something turns in: where its equator rises, and 90 degrees on.
+fn plane_of(north: Vec) -> list of Vec {
+  a = unit_of(vec(-north.y, north.x, 0.0))
+  if abs(north.x) + abs(north.y) < 0.000001 {
+    set a = vec(1.0, 0.0, 0.0)
+  }
+  return [a, cross_of(north, a)]
+}
+
+// Where all of them are at a time, in km from the star.
+fn places_of(worlds: list of World, ways: list of Path, days: real) -> list of Vec {
+  out = [] of Vec
+  for one in worlds {
+    here = vec(0.0, 0.0, 0.0)
+    if one.path >= 0 {
+      set here = on_path(ways[one.path], days)
+    } else if one.name == "Moon" and one.home == 3 {
+      set here = moon_at(days)
+    } else if one.far > 0.0 {
+      around = one.start + 360.0 * (days / one.period - to_real(floor(days / one.period)))
+      p = plane_of(one.north)
+      set here = plus(times(p[0], cos(around) * one.far), times(p[1], sin(around) * one.far))
+    }
+    if one.home > 0 {
+      set here = plus(here, out[one.home])
+    }
+    add here to out
+  }
+  return out
+}
